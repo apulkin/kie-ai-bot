@@ -74,3 +74,12 @@ export async function listStaleTasks(db: D1Database, now: number, olderThanMs = 
     .all<Record<string, unknown>>();
   return r.results.map(toTask);
 }
+
+/** Задачи, застрявшие в `creating` (сбой между insertTask и createTask или потерянная запись setTaskCreated). */
+export async function listStuckCreating(db: D1Database, now: number, olderThanMs = 600_000, limit = 20): Promise<TaskRow[]> {
+  const r = await db
+    .prepare("SELECT * FROM tasks WHERE status = 'creating' AND updated_at < ? ORDER BY updated_at LIMIT ?")
+    .bind(now - olderThanMs, limit)
+    .all<Record<string, unknown>>();
+  return r.results.map(toTask);
+}

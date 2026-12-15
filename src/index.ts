@@ -4,6 +4,7 @@ import type { BotInfo, Deps, JobDeps } from "./bot/context";
 import type { Env } from "./env";
 import { runChatJob, type ChatJob } from "./jobs/chat-job";
 import { createKieClient } from "./kie/client";
+import { sweep } from "./jobs/sweeper";
 import { handleKieCallback, handleSetup, handleTelegram } from "./routes";
 
 let botInfo: BotInfo | undefined;   // getMe один раз на изолят
@@ -56,5 +57,16 @@ export default {
       msg.ack();   // платный вызов не повторяем ни при каком исходе
     }
   },
-  async scheduled(_controller: ScheduledController, _env: Env): Promise<void> {},
+  async scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+    const deps: JobDeps = {
+      kie: (apiKey) => createKieClient(apiKey),
+      fetchFn: fetch,
+      now: () => Date.now(),
+      workerUrl: "",
+      enqueueChat: async () => {},
+      waitUntil: (p) => { p.catch(() => {}); },
+      api: new Api(env.BOT_TOKEN),
+    };
+    ctx.waitUntil(sweep(deps, env, controller.cron, Date.now()));
+  },
 } satisfies ExportedHandler<Env, ChatJob>;
