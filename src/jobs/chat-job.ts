@@ -1,4 +1,5 @@
 import type { JobDeps } from "../bot/context";
+import { askNewKey, needsNewKey } from "../bot/onboarding";
 import { byKey, modelsOf, type ChatModel } from "../catalog/models";
 import { addChatMessage, getHistory, pruneHistory } from "../db/chat";
 import { getKieKey, getUser } from "../db/users";
@@ -49,7 +50,11 @@ async function failWith(deps: JobDeps, job: ChatJob, text: string): Promise<void
 export async function runChatJob(deps: JobDeps, env: Env, job: ChatJob): Promise<void> {
   const user = await getUser(env.DB, job.telegramId);
   const apiKey = user ? await getKieKey(env.DB, job.telegramId, env.ENCRYPTION_KEY) : null;
-  if (!user || !apiKey) return failWith(deps, job, T.errors.bad_key);
+  if (!user || !apiKey) {
+    await failWith(deps, job, T.errors.bad_key);
+    if (user) await askNewKey(env.DB, deps.api, job.telegramId, job.chatId);
+    return;
+  }
 
   let reply: { text: string; credits?: number };
   try {
@@ -67,7 +72,11 @@ export async function runChatJob(deps: JobDeps, env: Env, job: ChatJob): Promise
     reply = await kie.chat(model, [...history, { role: "user", content }], CHAT_SYSTEM_PROMPT);
   } catch (e) {
     if (!(e instanceof KieError)) console.error("chat failed:", e instanceof Error ? e.message : "unknown");
-    return failWith(deps, job, T.errors[classifyKieError(e)]);
+    const kind = classifyKieError(e);
+    await failWith(deps, job, T.errors[kind]);
+    // иначе присланный новый ключ ушёл бы в чат как вопрос
+    if (needsNewKey(kind)) await askNewKey(env.DB, deps.api, job.telegramId, job.chatId);
+    return;
   }
 
   if (!reply.text.trim()) return failWith(deps, job, T.errors.other);

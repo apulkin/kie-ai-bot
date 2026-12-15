@@ -3,7 +3,7 @@ import { T, MENU, LOW_BALANCE } from "../src/texts";
 import {
   favoritesKeyboard, modelsKeyboard, aspectsKeyboard, durationsKeyboard, resultKeyboard,
   chatModelsKeyboard, settingsKeyboard, defaultAspectKeyboard, deleteConfirmKeyboard,
-  whatToDoKeyboard, topupKeyboard, resumeKeyboard, startKeyboard, mainMenu,
+  whatToDoKeyboard, topupKeyboard, resumeKeyboard, startKeyboard, mainMenu, keyCancelKeyboard,
 } from "../src/bot/keyboards";
 import { MODELS, modelsOf } from "../src/catalog/models";
 
@@ -72,7 +72,7 @@ describe("клавиатуры", () => {
       favoritesKeyboard("image", ["nbpro"]), modelsKeyboard(MODELS, true), aspectsKeyboard(["3:4"]),
       durationsKeyboard([5, 10]), resultKeyboard(2_147_483_647), chatModelsKeyboard(modelsOf("text")),
       settingsKeyboard(), defaultAspectKeyboard(), deleteConfirmKeyboard(), whatToDoKeyboard(),
-      topupKeyboard(), resumeKeyboard(), startKeyboard(),
+      topupKeyboard(), resumeKeyboard(), startKeyboard(), keyCancelKeyboard(),
     ];
     for (const kb of kbs) for (const row of kb.inline_keyboard) for (const b of row)
       if ("callback_data" in b) expect(new TextEncoder().encode(b.callback_data).length).toBeLessThanOrEqual(64);

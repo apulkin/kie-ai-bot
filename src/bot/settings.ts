@@ -5,7 +5,7 @@ import { classifyKieError } from "../kie/errors";
 import { KIE_TOPUP_URL, MENU, T } from "../texts";
 import type { MyContext } from "./context";
 import { defaultAspectKeyboard, deleteConfirmKeyboard, settingsKeyboard } from "./keyboards";
-import { requireReady, showFavorites } from "./onboarding";
+import { askNewKeyHere, needsNewKey, requireReady, showFavorites } from "./onboarding";
 
 const HTML = { parse_mode: "HTML" as const };
 
@@ -20,13 +20,10 @@ async function showBalance(ctx: MyContext): Promise<void> {
     const credits = await ctx.deps.kie(apiKey).getCredits();
     await ctx.reply(T.balance(credits), { ...HTML, reply_markup: new InlineKeyboard().url(T.btn.topupLink, KIE_TOPUP_URL) });
   } catch (e) {
-    await ctx.reply(T.errors[classifyKieError(e)], HTML);
+    const kind = classifyKieError(e);
+    await ctx.reply(T.errors[kind], HTML);
+    if (needsNewKey(kind)) await askNewKeyHere(ctx);
   }
-}
-
-async function askKey(ctx: MyContext): Promise<void> {
-  await updateUser(ctx.env.DB, ctx.user.telegramId, { awaitingKey: true });
-  await ctx.reply(T.keyInstructions, { ...HTML, link_preview_options: { is_disabled: true } });
 }
 
 async function askDelete(ctx: MyContext): Promise<void> {
@@ -41,10 +38,10 @@ export function registerSettings(bot: Bot<MyContext>): void {
     await ctx.reply(T.settings, { ...HTML, reply_markup: settingsKeyboard() });
   });
 
-  bot.command("key", askKey);
+  bot.command("key", askNewKeyHere);
   bot.callbackQuery("set:key", async (ctx) => {
     await ctx.answerCallbackQuery();
-    await askKey(ctx);
+    await askNewKeyHere(ctx);
   });
 
   bot.command("models", (ctx) => showFavorites(ctx, "image"));

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { runChatJob } from "../src/bot/chat-mode";
 import { getHistory } from "../src/db/chat";
-import { getUser } from "../src/db/users";
+import { getKieKey, getUser, updateUser } from "../src/db/users";
 import { KieError } from "../src/kie/errors";
 import { MENU, T } from "../src/texts";
 import { makeHarness, type Harness } from "./helpers/harness";
@@ -103,11 +103,45 @@ describe("чат с текстовыми моделями", () => {
     expect((await getUser(h.env.DB, 1))!.flow).toBeNull();
   });
 
-  it("команды и текст в ожидании ключа в чат не уходят", async () => {
+  it("в ожидании ключа текст в чат не уходит, а команда проходит", async () => {
     const h = await makeHarness({ ACCESS_MODE: "public" });
     await h.onboard();
+    await updateUser(h.env.DB, 1, { awaitingKey: true });
+    await h.text("просто вопрос");
+    expect(h.queued).toHaveLength(0);
+    expect(h.sent("deleteMessage")).toHaveLength(1);
+    expect(h.sent().at(-1)!.payload.text).toBe(T.keyBadFormat);
     await h.text("/help");
     expect(h.queued).toHaveLength(0);
+    expect(h.sent().at(-1)!.payload.text).toBe(T.help);
+  });
+
+  it("ключ не работает в чате → режим ключа; новый ключ удаляется и не уходит в очередь", async () => {
+    const h = await makeHarness({ ACCESS_MODE: "public" });
+    await h.onboard();
+    await h.text("привет");
+    h.kie.nextError = new KieError(401, "revoked");
+    await run(h);
+    expect(h.sent("editMessageText").at(-1)!.payload.text).toBe(T.errors.bad_key);
+    const prompt = h.sent().at(-1)!.payload;
+    expect(prompt.text).toBe(T.keyInstructions);
+    expect(prompt.reply_markup.inline_keyboard.flat().map((b: any) => b.callback_data)).toEqual(["key:cancel"]);
+    expect((await getUser(h.env.DB, 1))!.awaitingKey).toBe(true);
+    await h.text("kie-fresh-key-0000001");
+    expect(h.queued).toHaveLength(1);
+    expect(h.sent("deleteMessage")).toHaveLength(1);
+    expect(await getKieKey(h.env.DB, 1, h.env.ENCRYPTION_KEY)).toBe("kie-fresh-key-0000001");
+  });
+
+  it("лимит ключа (433) в чате → тоже режим ключа", async () => {
+    const h = await makeHarness({ ACCESS_MODE: "public" });
+    await h.onboard();
+    await h.text("привет");
+    h.kie.nextError = new KieError(433, "limit");
+    await run(h);
+    expect(h.sent("editMessageText").at(-1)!.payload.text).toBe(T.errors.key_limit);
+    expect(h.sent().at(-1)!.payload.text).toBe(T.keyInstructions);
+    expect((await getUser(h.env.DB, 1))!.awaitingKey).toBe(true);
   });
 
   it("«Спросить о фото» с подписью → в чат уходит фото, модель с vision", async () => {

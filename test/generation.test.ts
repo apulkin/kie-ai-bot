@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { byKey, type MediaModel } from "../src/catalog/models";
-import { getUser } from "../src/db/users";
+import { getKieKey, getUser } from "../src/db/users";
 import { KieError } from "../src/kie/errors";
 import { MENU, T } from "../src/texts";
 import { makeHarness, type Harness } from "./helpers/harness";
@@ -164,6 +164,22 @@ describe("генерация", () => {
     expect(creates(h).length).toBe(1);
     expect(h.sent("editMessageText").at(-1)!.payload.text).toBe(T.errors.no_credits);
     expect(await taskStatus(h)).toBe("failed");
+  });
+
+  it("ключ не работает при создании задачи → режим ключа; новый ключ удаляется и не уходит в чат", async () => {
+    const h = await makeHarness({ ACCESS_MODE: "public" });
+    await h.onboard();
+    h.kie.nextError = new KieError(401, "");
+    await textToImage(h);
+    expect(h.sent("editMessageText").at(-1)!.payload.text).toBe(T.errors.bad_key);
+    const prompt = h.sent().at(-1)!.payload;
+    expect(prompt.text).toBe(T.keyInstructions);
+    expect(buttons(prompt)).toEqual(["key:cancel"]);
+    expect((await getUser(h.env.DB, 1))!.awaitingKey).toBe(true);
+    await h.text("kie-fresh-key-0000001");
+    expect(h.sent("deleteMessage")).toHaveLength(1);
+    expect(h.queued).toHaveLength(0);
+    expect(await getKieKey(h.env.DB, 1, h.env.ENCRYPTION_KEY)).toBe("kie-fresh-key-0000001");
   });
 
   it("«Ещё вариант» повторяет параметры, «Изменить запрос» спрашивает новый текст", async () => {

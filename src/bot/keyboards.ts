@@ -88,6 +88,11 @@ export function resumeKeyboard(): InlineKeyboard {
   return new InlineKeyboard().text(T.btn.resume, "ob:resume");
 }
 
+/** Под просьбой прислать ключ: выйти из режима ввода ключа. */
+export function keyCancelKeyboard(): InlineKeyboard {
+  return new InlineKeyboard().text(T.btn.cancel, "key:cancel");
+}
+
 export function startKeyboard(): InlineKeyboard {
   return new InlineKeyboard().text(T.btn.start, "ob:start");
 }

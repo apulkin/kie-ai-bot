@@ -19,13 +19,38 @@ describe("баланс, настройки, удаление, справка", (
 
   it("баланс: ошибка Kie → текст ошибки; без настройки — просьба завершить", async () => {
     const h = await makeHarness({ ACCESS_MODE: "public" }); await h.onboard();
-    h.kie.nextError = new KieError(401, "bad");
+    h.kie.nextError = new KieError(429, "slow down");
     await h.text("/balance");
-    expect(h.sent().at(-1)!.payload.text).toBe(T.errors.bad_key);
+    expect(h.sent().at(-1)!.payload.text).toBe(T.errors.rate_limit);
+    expect((await getUser(h.env.DB, 1))!.awaitingKey).toBe(false);
     const h2 = await makeHarness({ ACCESS_MODE: "public" });
     await h2.text("/balance");
     expect(h2.sent().at(-1)!.payload.text).toBe(T.needSetup);
     expect(h2.kie.calls).toHaveLength(0);
+  });
+
+  it("баланс: ключ не работает → режим ключа; присланный ключ удаляется и не уходит в чат", async () => {
+    const h = await makeHarness({ ACCESS_MODE: "public" }); await h.onboard();
+    h.kie.nextError = new KieError(401, "bad");
+    await h.text(MENU.balance);
+    const [err, prompt] = h.sent().slice(-2).map((c) => c.payload);
+    expect(err.text).toBe(T.errors.bad_key);
+    expect(prompt.text).toBe(T.keyInstructions);
+    expect(buttons(prompt)).toEqual(["key:cancel"]);
+    expect((await getUser(h.env.DB, 1))!.awaitingKey).toBe(true);
+    await h.text("kie-fresh-key-0000001");
+    expect(h.sent("deleteMessage")).toHaveLength(1);
+    expect(h.queued).toHaveLength(0);
+    expect(await getKieKey(h.env.DB, 1, h.env.ENCRYPTION_KEY)).toBe("kie-fresh-key-0000001");
+  });
+
+  it("баланс: лимит ключа (433) → тоже режим ключа", async () => {
+    const h = await makeHarness({ ACCESS_MODE: "public" }); await h.onboard();
+    h.kie.nextError = new KieError(433, "limit");
+    await h.text("/balance");
+    expect(h.sent().at(-2)!.payload.text).toBe(T.errors.key_limit);
+    expect(h.sent().at(-1)!.payload.text).toBe(T.keyInstructions);
+    expect((await getUser(h.env.DB, 1))!.awaitingKey).toBe(true);
   });
 
   it("настройки: четыре кнопки", async () => {

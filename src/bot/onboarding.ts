@@ -1,15 +1,34 @@
-import type { Bot } from "grammy";
+import type { Api, Bot } from "grammy";
 import { byKey, MODELS } from "../catalog/models";
 import { maskKey } from "../crypto";
 import { getKieKey, getUser, setKieKey, updateUser } from "../db/users";
-import { classifyKieError, KieError } from "../kie/errors";
-import { LOW_BALANCE, T } from "../texts";
+import { classifyKieError, type KieErrorKind } from "../kie/errors";
+import { LOW_BALANCE, MENU, T } from "../texts";
 import type { MyContext } from "./context";
-import { favoritesKeyboard, mainMenu, resumeKeyboard, startKeyboard, topupKeyboard } from "./keyboards";
+import { favoritesKeyboard, keyCancelKeyboard, mainMenu, resumeKeyboard, startKeyboard, topupKeyboard } from "./keyboards";
 
 type Category = "image" | "video" | "text";
 const ORDER: Category[] = ["image", "video", "text"];
 const HTML = { parse_mode: "HTML" as const };
+const MENU_TEXTS = new Set<string>(Object.values(MENU));
+
+/** Ключ не работает или упёрся в лимит: дальше бот ждёт новый ключ. */
+export const needsNewKey = (kind: KieErrorKind): boolean => kind === "bad_key" || kind === "key_limit";
+
+/**
+ * Режим ввода нового ключа: следующий текст считается ключом (сообщение сразу удаляется),
+ * под инструкцией — «Отмена». Работает и вне update (чат и генерация в фоне).
+ */
+export async function askNewKey(db: D1Database, api: Api, telegramId: number, chatId: number): Promise<void> {
+  await updateUser(db, telegramId, { awaitingKey: true });
+  await api.sendMessage(chatId, T.keyInstructions, {
+    ...HTML, link_preview_options: { is_disabled: true }, reply_markup: keyCancelKeyboard(),
+  });
+}
+
+/** То же из обработчика update («Сменить ключ», /key). */
+export const askNewKeyHere = (ctx: MyContext): Promise<void> =>
+  askNewKey(ctx.env.DB, ctx.api, ctx.user.telegramId, ctx.chat!.id);
 
 /** true, если ключ есть и настройка завершена; иначе просит завершить настройку. */
 export async function requireReady(ctx: MyContext): Promise<boolean> {
@@ -54,15 +73,17 @@ async function handleKey(ctx: MyContext, key: string): Promise<void> {
   } catch {
     /* не удалось удалить — не мешаем */
   }
+  // настроенному пользователю всегда оставляем выход из режима ключа
+  const opts = ctx.user.onboarding === "done" ? { ...HTML, reply_markup: keyCancelKeyboard() } : HTML;
   if (/\s/.test(key) || key.length < 16) {
-    await ctx.reply(T.keyBadFormat, HTML);
+    await ctx.reply(T.keyBadFormat, opts);
     return;
   }
   let credits: number;
   try {
     credits = await ctx.deps.kie(key).getCredits();
   } catch (e) {
-    await ctx.reply(T.errors[e instanceof KieError ? classifyKieError(e) : "other"], HTML);
+    await ctx.reply(T.errors[classifyKieError(e)], opts);
     return;
   }
   await setKieKey(ctx.env.DB, id, key, ctx.env.ENCRYPTION_KEY);
@@ -87,6 +108,7 @@ async function resume(ctx: MyContext): Promise<void> {
 export function registerOnboarding(bot: Bot<MyContext>): void {
   bot.command("start", async (ctx) => {
     if (ctx.user.onboarding === "done") {
+      if (ctx.user.awaitingKey) await updateUser(ctx.env.DB, ctx.user.telegramId, { awaitingKey: false });
       await ctx.reply(T.welcomeBack, { ...HTML, reply_markup: mainMenu() });
     } else {
       await sendWelcome(ctx);
@@ -95,7 +117,16 @@ export function registerOnboarding(bot: Bot<MyContext>): void {
 
   bot.callbackQuery("ob:start", async (ctx) => {
     await ctx.answerCallbackQuery();
+    // старая кнопка после завершённой настройки: смена ключа, а не сброс онбординга
+    if (ctx.user.onboarding === "done") return askNewKeyHere(ctx);
     await askKey(ctx);
+  });
+
+  bot.callbackQuery("key:cancel", async (ctx) => {
+    await ctx.answerCallbackQuery();
+    await updateUser(ctx.env.DB, ctx.user.telegramId, { awaitingKey: false });
+    if (ctx.user.onboarding === "done") await ctx.reply(T.cancelled, { ...HTML, reply_markup: mainMenu() });
+    else await ctx.reply(T.needSetup, { ...HTML, reply_markup: resumeKeyboard() });
   });
 
   bot.callbackQuery("ob:resume", async (ctx) => {
@@ -116,7 +147,9 @@ export function registerOnboarding(bot: Bot<MyContext>): void {
     try {
       credits = await ctx.deps.kie(apiKey).getCredits();
     } catch (e) {
-      await ctx.reply(T.errors[e instanceof KieError ? classifyKieError(e) : "other"], HTML);
+      const kind = classifyKieError(e);
+      await ctx.reply(T.errors[kind], HTML);
+      if (needsNewKey(kind)) await askNewKeyHere(ctx);
       return;
     }
     if (credits >= LOW_BALANCE) await startFavorites(ctx);
@@ -149,9 +182,18 @@ export function registerOnboarding(bot: Bot<MyContext>): void {
     }
   });
 
-  // текст-ключ: ловим только пока ждём ключ; команды и прочее пропускаем дальше
+  // текст-ключ: ловим только пока ждём ключ; команды и кнопки меню пропускаем дальше
   bot.on("message:text", async (ctx, next) => {
-    if (!ctx.user.awaitingKey || ctx.msg.text.startsWith("/")) return next();
-    await handleKey(ctx, ctx.msg.text.trim());
+    if (!ctx.user.awaitingKey) return next();
+    const text = ctx.msg.text;
+    if (text.startsWith("/") || MENU_TEXTS.has(text)) {
+      // настроенный пользователь ушёл в меню или команду — ключ больше не ждём
+      if (ctx.user.onboarding === "done") {
+        await updateUser(ctx.env.DB, ctx.user.telegramId, { awaitingKey: false });
+        ctx.user.awaitingKey = false;
+      }
+      return next();
+    }
+    await handleKey(ctx, text.trim());
   });
 }

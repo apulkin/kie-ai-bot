@@ -1,6 +1,7 @@
 import { buildTaskBody, byKey, modelsOf, type AnyModel, type MediaModel } from "../catalog/models";
 import { modelsKeyboard } from "../bot/keyboards";
 import type { JobDeps } from "../bot/context";
+import { askNewKey, needsNewKey } from "../bot/onboarding";
 import { randomToken } from "../crypto";
 import { setPendingPhotos } from "../db/photos";
 import { insertTask, setTaskCreated, setTaskStatus } from "../db/tasks";
@@ -57,6 +58,7 @@ export async function startGeneration(
     await deps.api.editMessageText(who.chatId, status.message_id, T.errors[kind], {
       ...HTML, ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
     });
+    if (needsNewKey(kind)) await askNewKey(env.DB, deps.api, who.telegramId, who.chatId);
     return id;
   }
 

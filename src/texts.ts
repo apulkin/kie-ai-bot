@@ -184,5 +184,6 @@ GPT, Claude, Gemini, Nano Banana, Veo, Kling и другие топовые мо
     newDialog: "🆕 Новый диалог",
     yes: "Да, удалить",
     no: "Отмена",
+    cancel: "Отмена",
   },
 };
