@@ -116,6 +116,61 @@ describe("доставка результата", () => {
     expect(await status(h, b)).toBe("failed");
   });
 
+  const failOn = (h: Harness, method: string, nth = 1) => {
+    let n = 0;
+    h.bot.api.config.use(async (prev, m, payload, signal) =>
+      m === method && ++n >= nth ? ({ ok: false, error_code: 400, description: "boom" } as any) : prev(m, payload, signal));
+  };
+
+  it("2 картинки, второй документ не ушёл → delivered, повтор не дублирует, ссылка на недошедший", async () => {
+    const h = await makeHarness({ ACCESS_MODE: "public" }); await h.onboard();
+    const id = await seedPendingTask(h, { kind: "image", kieTaskId: "p1" });
+    h.kie.tasks.set("p1", { state: "success", resultUrls: ["https://r/1.png", "https://r/2.png"], creditsConsumed: 24 });
+    failOn(h, "sendPhoto", 2); failOn(h, "sendDocument", 2);
+    expect(await deliverTask(h.jobDeps, h.env, id)).toBe("delivered");
+    expect(await status(h, id)).toBe("delivered");
+    expect(h.sent("sendDocument").length).toBe(1);
+    expect(h.sent().some((c) => c.payload.text?.includes("https://r/2.png") && c.payload.text.includes("14 дней"))).toBe(true);
+    expect(await deliverTask(h.jobDeps, h.env, id)).toBe("skipped");
+    expect(h.sent("sendDocument").length).toBe(1);
+  });
+
+  it("getCredits упал после отправки → файлы один раз, delivered, spentOnly", async () => {
+    const h = await makeHarness({ ACCESS_MODE: "public" }); await h.onboard();
+    const id = await seedPendingTask(h, { kind: "image", kieTaskId: "p2" });
+    h.kie.tasks.set("p2", { state: "success", resultUrls: ["https://r/1.png"], creditsConsumed: 24 });
+    h.kie.credits = 1;
+    const orig = h.kie.getCredits.bind(h.kie);
+    h.kie.getCredits = async () => { await orig(); throw new Error("down"); };
+    expect(await deliverTask(h.jobDeps, h.env, id)).toBe("delivered");
+    expect(h.sent("sendDocument").length).toBe(1);
+    expect(h.sent().at(-1)!.payload.text).toBe(T.spentOnly(24));
+    expect(await status(h, id)).toBe("delivered");
+  });
+
+  it("всё не отправляется: свежая задача → pending, старше 60 мин → failed и ссылка", async () => {
+    const h = await makeHarness({ ACCESS_MODE: "public" }); await h.onboard();
+    const a = await seedPendingTask(h, { kind: "image", kieTaskId: "p3" });
+    h.kie.tasks.set("p3", { state: "success", resultUrls: ["https://r/1.png"] });
+    failOn(h, "sendPhoto"); failOn(h, "sendDocument");
+    expect(await deliverTask(h.jobDeps, h.env, a)).toBe("not_ready");
+    expect(await status(h, a)).toBe("pending");
+    await h.env.DB.prepare("UPDATE tasks SET created_at = ? WHERE id = ?").bind(Date.now() - 61 * 60_000, a).run();
+    expect(await deliverTask(h.jobDeps, h.env, a)).toBe("failed");
+    expect(await status(h, a)).toBe("failed");
+    expect(h.sent().at(-1)!.payload.text).toContain("https://r/1.png");
+  });
+
+  it("sendVideo упал → ссылка, delivered", async () => {
+    const h = await makeHarness({ ACCESS_MODE: "public" }); await h.onboard();
+    const id = await seedPendingTask(h, { kind: "video", kieTaskId: "p4" });
+    h.kie.tasks.set("p4", { state: "success", resultUrls: ["https://r/v.mp4"] });
+    failOn(h, "sendVideo");
+    expect(await deliverTask(h.jobDeps, h.env, id)).toBe("delivered");
+    expect(h.sent().some((c) => c.payload.text?.includes("https://r/v.mp4") && c.payload.text.includes("14 дней"))).toBe(true);
+    expect(await status(h, id)).toBe("delivered");
+  });
+
   it("неизвестный токен → 200 без действий", async () => {
     const h = await makeHarness({ ACCESS_MODE: "public" }); await h.onboard();
     const r = await callback(h, "nope");

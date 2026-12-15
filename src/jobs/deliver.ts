@@ -10,6 +10,7 @@ import { T } from "../texts";
 import type { TaskRow } from "../types";
 
 const HTML = { parse_mode: "HTML" as const };
+const RETRY_WINDOW_MS = 60 * 60 * 1000;
 const MAX_VIDEO_BYTES = 50 * 1024 * 1024;
 
 export type DeliverResult = "delivered" | "failed" | "not_ready" | "skipped";
@@ -49,21 +50,30 @@ export async function deliverTask(deps: JobDeps, env: Env, taskId: number): Prom
     return "not_ready";
   }
 
-  try {
-    for (const [i, url] of result.resultUrls.entries()) {
-      if (task.kind === "image") await sendImage(deps, task, url, i + 1);
-      else await sendVideo(deps, task, url);
-    }
-    const left = await kie.getCredits();
-    await deps.api.sendMessage(task.chatId, T.spent(result.creditsConsumed ?? 0, left), {
-      ...HTML, reply_markup: resultKeyboard(taskId),
-    });
-  } catch (e) {
-    // файл не дошёл до чата: вернём в очередь, чтобы расписание попробовало снова
-    console.error("delivery failed:", e instanceof Error ? e.message : "unknown");
-    await setTaskStatus(env.DB, taskId, "pending", deps.now());
-    return "not_ready";
+  let sent = 0;
+  const unsent: string[] = [];
+  for (const [i, url] of result.resultUrls.entries()) {
+    const ok = task.kind === "image" ? await sendImage(deps, task, url, i + 1) : await sendVideo(deps, task, url);
+    if (ok) sent++;
+    else unsent.push(url);
   }
+  if (sent === 0) {
+    if (deps.now() - task.createdAt < RETRY_WINDOW_MS) {
+      // ничего не ушло в чат: вернём в очередь, расписание попробует снова
+      await setTaskStatus(env.DB, taskId, "pending", deps.now());
+      return "not_ready";
+    }
+    await setTaskStatus(env.DB, taskId, "failed", deps.now());
+    if (unsent.length) await deps.api.sendMessage(task.chatId, T.resultLinks(unsent), HTML).catch(() => {});
+    return "failed";
+  }
+  // что-то уже отправлено: дальше только «доставлено», остальное — ссылками
+  if (unsent.length) await deps.api.sendMessage(task.chatId, T.resultLinks(unsent), HTML).catch(() => {});
+  const spent = result.creditsConsumed ?? 0;
+  const left = await kie.getCredits().catch(() => null);
+  await deps.api.sendMessage(task.chatId, left === null ? T.spentOnly(spent) : T.spent(spent, left), {
+    ...HTML, reply_markup: resultKeyboard(taskId),
+  }).catch((e) => console.error("spent message failed:", e instanceof Error ? e.message : "unknown"));
   if (task.statusMessageId !== null) {
     await deps.api.deleteMessage(task.chatId, task.statusMessageId).catch(() => {});
   }
@@ -80,24 +90,28 @@ function extOf(url: string, fallback: string): string {
   }
 }
 
-async function sendImage(deps: JobDeps, task: TaskRow, url: string, n: number): Promise<void> {
+/** true — в чат ушёл хотя бы один файл (превью или оригинал). */
+async function sendImage(deps: JobDeps, task: TaskRow, url: string, n: number): Promise<boolean> {
   // превью: Telegram отвергает фото > 10 МБ — тогда остаётся только оригинал
-  await deps.api.sendPhoto(task.chatId, new InputFile(new URL(url))).catch(() => {});
-  await deps.api.sendDocument(task.chatId, new InputFile(new URL(url), `result-${n}.${extOf(url, "png")}`));
+  const preview = await deps.api.sendPhoto(task.chatId, new InputFile(new URL(url))).then(() => true, () => false);
+  const doc = await deps.api
+    .sendDocument(task.chatId, new InputFile(new URL(url), `result-${n}.${extOf(url, "png")}`))
+    .then(() => true, () => false);
+  return preview || doc;
 }
 
-async function sendVideo(deps: JobDeps, task: TaskRow, url: string): Promise<void> {
+/** true — видео или сообщение со ссылкой доставлено. */
+async function sendVideo(deps: JobDeps, task: TaskRow, url: string): Promise<boolean> {
   let size: number | null = null;
   try {
     const head = await deps.fetchFn(url, { method: "HEAD" });
     const len = head.headers.get("content-length");
     if (len !== null && Number.isFinite(Number(len))) size = Number(len);
   } catch { /* размер неизвестен — пробуем отправить */ }
-  if (size !== null && size > MAX_VIDEO_BYTES) {
-    await deps.api.sendMessage(task.chatId, T.videoTooBig(url), HTML);
-    return;
-  }
-  await deps.api.sendVideo(task.chatId, new InputFile(new URL(url)));
+  const link = () => deps.api.sendMessage(task.chatId, T.videoTooBig(url), HTML).then(() => true, () => false);
+  if (size !== null && size > MAX_VIDEO_BYTES) return link();
+  const ok = await deps.api.sendVideo(task.chatId, new InputFile(new URL(url))).then(() => true, () => false);
+  return ok || link();
 }
 
 async function fail(deps: JobDeps, env: Env, task: TaskRow, text: string): Promise<"failed"> {

@@ -90,6 +90,9 @@ GPT, Claude, Gemini, Nano Banana, Veo, Kling и другие топовые мо
     `Видео слишком большое для Telegram, поэтому вот ссылка (доступна 14 дней):\n${escapeHtml(url)}`,
 
   generating: (title: string, sec: number) => `⏳ Генерирую… ${title}, обычно ~${sec} сек`,
+  spentOnly: (spent: number) => `Списано ${formatCredits(spent)} кр.`,
+  resultLinks: (urls: string[]) =>
+    `Не удалось отправить файл в чат, вот ссылка (действует 14 дней):\n${urls.map(escapeHtml).join("\n")}`,
   spent: (spent: number, left: number) => `Списано ${formatCredits(spent)} кр., осталось ${formatCredits(left)}`,
   failed: (msg: string) => `${escapeHtml(msg)}\nКредиты за неудачную генерацию не списываются`,
 
