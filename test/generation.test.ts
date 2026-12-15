@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { byKey, type MediaModel } from "../src/catalog/models";
 import { getUser } from "../src/db/users";
 import { KieError } from "../src/kie/errors";
@@ -207,5 +207,42 @@ describe("генерация", () => {
     // кнопки рабочие: можно выбрать другую модель
     await h.press("gen:m:sd55");
     expect(h.sent().at(-1)!.payload.text).toBe(T.chooseAspect);
+  });
+
+  it("сбой записи в БД после успешного createTask → задача не failed, пользователю об ошибке не говорим", async () => {
+    const h = await makeHarness({ ACCESS_MODE: "public" });
+    await h.onboard();
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    await h.env.DB.prepare(
+      "CREATE TRIGGER block_pending BEFORE UPDATE ON tasks WHEN NEW.status = 'pending' BEGIN SELECT RAISE(ABORT, 'boom'); END",
+    ).run();
+    try {
+      await textToImage(h);
+    } finally {
+      await h.env.DB.prepare("DROP TRIGGER block_pending").run();
+      log.mockRestore();
+    }
+    expect(creates(h).length).toBe(1);
+    expect(await taskStatus(h)).not.toBe("failed");
+    expect(h.sent("editMessageText").length).toBe(0);
+    expect(h.sent().some((c) => c.payload.text === T.errors.other)).toBe(false);
+  });
+
+  it("не-Kie сбой до createTask (скачивание файла) → failed, T.errors.other, createTask не вызван", async () => {
+    const h = await makeHarness({ ACCESS_MODE: "public" });
+    await h.onboard();
+    h.deps.fetchFn = (async () => new Response("", { status: 500 })) as typeof fetch;
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    await h.photo();
+    await h.press("gen:k:image");
+    await h.press("gen:m:nbpro");
+    await h.text("x");
+    await h.press("gen:a:1:1");
+    expect(log).toHaveBeenCalledOnce();
+    expect(JSON.stringify(log.mock.calls)).not.toContain(h.env.BOT_TOKEN);
+    log.mockRestore();
+    expect(creates(h).length).toBe(0);
+    expect(await taskStatus(h)).toBe("failed");
+    expect(h.sent("editMessageText").at(-1)!.payload.text).toBe(T.errors.other);
   });
 });

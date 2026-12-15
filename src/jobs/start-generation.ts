@@ -3,10 +3,10 @@ import { modelsKeyboard } from "../bot/keyboards";
 import type { JobDeps } from "../bot/context";
 import { randomToken } from "../crypto";
 import { setPendingPhotos } from "../db/photos";
-import { insertTask, setStatusMessage, setTaskCreated, setTaskStatus } from "../db/tasks";
+import { insertTask, setTaskCreated, setTaskStatus } from "../db/tasks";
 import { getKieKey, getUser, updateUser } from "../db/users";
 import type { Env } from "../env";
-import { classifyKieError } from "../kie/errors";
+import { classifyKieError, KieError } from "../kie/errors";
 import { T } from "../texts";
 import type { GenParams } from "../types";
 
@@ -25,14 +25,15 @@ export async function startGeneration(
   const apiKey = await getKieKey(env.DB, who.telegramId, env.ENCRYPTION_KEY);
   if (!apiKey) throw new Error("no kie key");
 
+  // сообщение «Генерирую…» шлём до записи в БД: если Telegram отказал, строки в `creating` не остаётся
+  const status = await deps.api.sendMessage(who.chatId, T.generating(model.title, model.typicalSeconds), HTML);
   const token = randomToken();
   const id = await insertTask(env.DB, {
     telegramId: who.telegramId, chatId: who.chatId, kind: params.kind, modelKey: model.key, params,
     callbackToken: token, now: deps.now(),
   });
-  const status = await deps.api.sendMessage(who.chatId, T.generating(model.title, model.typicalSeconds), HTML);
-  await setStatusMessage(env.DB, id, status.message_id);
 
+  let kieTaskId: string;
   try {
     const kie = deps.kie(apiKey);
     const urls: string[] = [];
@@ -42,12 +43,12 @@ export async function startGeneration(
       if (!res.ok) throw new Error(`telegram file download failed: ${res.status}`);
       urls.push(await kie.uploadFile(await res.blob(), `photo-${i}.${photo.ext}`));
     }
-    const kieTaskId = await kie.createTask(
+    kieTaskId = await kie.createTask(
       buildTaskBody(model, params, urls), `${deps.workerUrl}/kie/callback?t=${token}`, model.createPath,
     );
-    await setTaskCreated(env.DB, id, kieTaskId, status.message_id, deps.now());
   } catch (e) {
     const kind = classifyKieError(e);
+    if (!(e instanceof KieError)) console.error("generation failed:", e instanceof Error ? e.message : "unknown");
     await setTaskStatus(env.DB, id, "failed", deps.now());
     let replyMarkup;
     if (kind === "model_gone") {
@@ -56,6 +57,17 @@ export async function startGeneration(
     await deps.api.editMessageText(who.chatId, status.message_id, T.errors[kind], {
       ...HTML, ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
     });
+    return id;
+  }
+
+  // Kie уже принял (и оплатил) задачу: сбой записи в БД не должен помечать её failed
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      await setTaskCreated(env.DB, id, kieTaskId, status.message_id, deps.now());
+      break;
+    } catch (e) {
+      console.error("setTaskCreated failed:", e instanceof Error ? e.message : "unknown");
+    }
   }
   return id;
 }
