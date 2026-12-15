@@ -19,9 +19,9 @@ describe("catalog", () => {
   it("3:4 первым там, где поддерживается", () => {
     for (const m of media) if (m.aspects.includes("3:4")) expect(m.aspects[0]).toBe("3:4");
   });
-  it("у chat-openai моделей есть path", () => {
-    for (const m of MODELS.filter((x): x is ChatModel => x.category === "text" && x.api === "chat-openai"))
-      expect(m.path).toBeTruthy();
+  it("у всех чат-моделей есть path, начинающийся с /", () => {
+    for (const m of MODELS.filter((x): x is ChatModel => x.category === "text"))
+      expect(m.path).toMatch(/^\/.+/);
   });
   it("у видео есть durations, у картинок нет", () => {
     for (const m of media) expect(Boolean(m.durations?.length)).toBe(m.category === "video");

@@ -5,7 +5,7 @@ import type { ChatModel } from "../src/catalog/models";
 import { fakeFetch } from "./helpers/fake-fetch";
 
 const openai: ChatModel = { key: "gem", title: "G", description: "", category: "text", recommended: false, api: "chat-openai", kieModel: "gemini-4-argon", path: "/gemini-4-argon-openai/v1/chat/completions", vision: true };
-const anthropic: ChatModel = { key: "cl", title: "C", description: "", category: "text", recommended: false, api: "chat-anthropic", kieModel: "claude-x", vision: true };
+const anthropic: ChatModel = { key: "cl", title: "C", description: "", category: "text", recommended: false, api: "chat-anthropic", kieModel: "claude-x", path: "/claude/v1/messages", vision: true };
 
 describe("kie client", () => {
   it("getCredits", async () => {
@@ -99,11 +99,11 @@ describe("kie client", () => {
       { role: "user", content: [{ type: "text", text: "hi" }, { type: "image", url: "https://i/2.png" }] },
     ], "sys");
     expect(r).toEqual({ text: "ab", credits: 1 });
-    expect(calls[0].url).toBe("https://api.kie.ai/anthropic/v1/messages");
+    expect(calls[0].url).toBe("https://api.kie.ai/claude/v1/messages");
     expect(calls[0].headers.get("anthropic-version")).toBe("2023-06-01");
     expect(calls[0].headers.get("authorization")).toBe("Bearer k");
     expect(await calls[0].json()).toEqual({
-      model: "claude-x", max_tokens: 4096, system: "sys",
+      model: "claude-x", max_tokens: 4096, stream: false, system: "sys",
       messages: [{ role: "user", content: [{ type: "text", text: "hi" }, { type: "image", source: { type: "url", url: "https://i/2.png" } }] }],
     });
   });

@@ -18,7 +18,7 @@ export interface MediaModel {
 
 export interface ChatModel {
   key: string; title: string; description: string; category: "text"; recommended: boolean;
-  api: "chat-openai" | "chat-anthropic"; kieModel: string; path?: string; vision: boolean;
+  api: "chat-openai" | "chat-anthropic"; kieModel: string; path: string; vision: boolean;
 }
 
 export type AnyModel = MediaModel | ChatModel;
@@ -101,12 +101,12 @@ export const MODELS: AnyModel[] = [
   {
     key: "sonnet", title: "Claude Sonnet 5.5", category: "text", recommended: true,
     description: "Умный помощник для текстов, идей и анализа фото",
-    api: "chat-anthropic", kieModel: "claude-sonnet-5-5", vision: true,
+    api: "chat-anthropic", kieModel: "claude-sonnet-5-5", path: "/claude/v1/messages", vision: true,
   },
   {
     key: "opus", title: "Claude Opus 5.5", category: "text", recommended: false,
     description: "Самый мощный Claude для сложных задач",
-    api: "chat-anthropic", kieModel: "claude-opus-5-5", vision: true,
+    api: "chat-anthropic", kieModel: "claude-opus-5-5", path: "/claude/v1/messages", vision: true,
   },
   {
     key: "gemini4", title: "Gemini 4 Argon", category: "text", recommended: true,

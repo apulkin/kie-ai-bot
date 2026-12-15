@@ -93,10 +93,11 @@ export function createKieClient(
     async chat(model, messages, system) {
       if (model.api === "chat-anthropic") {
         const r = await postJson(
-          `${apiBase}/anthropic/v1/messages`,
+          `${apiBase}${model.path}`,
           {
             model: model.kieModel,
             max_tokens: 4096,
+            stream: false,
             system,
             messages: messages.map((m) => ({
               role: m.role,
