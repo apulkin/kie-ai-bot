@@ -1,3 +1,4 @@
+import { InputFile } from "grammy";
 import { describe, expect, it, vi } from "vitest";
 import { deleteUserData } from "../src/db/users";
 import { deliverTask } from "../src/jobs/deliver";
@@ -84,13 +85,42 @@ describe("доставка результата", () => {
     expect(t).toContain("14 дней");
   });
 
-  it("видео до 50 МБ (и без Content-Length) → sendVideo", async () => {
+  it("видео до 20 МБ и без Content-Length → sendVideo ссылкой (Telegram скачивает сам)", async () => {
+    for (const [i, len] of [10 * 1024 * 1024, undefined].entries()) {
+      const h = await makeHarness({ ACCESS_MODE: "public" }); await h.onboard();
+      const id = await seedPendingTask(h, { kind: "video", kieTaskId: `k6-${i}` });
+      h.kie.tasks.set(`k6-${i}`, { state: "success", resultUrls: ["https://r/v.mp4"] });
+      h.headLength = len;
+      expect(await deliverTask(h.jobDeps, h.env, id)).toBe("delivered");
+      expect(h.sent("sendVideo").map((c) => c.payload.video)).toEqual(["https://r/v.mp4"]);
+    }
+  });
+
+  it("видео 20–50 МБ → sendVideo файлом", async () => {
     const h = await makeHarness({ ACCESS_MODE: "public" }); await h.onboard();
-    const id = await seedPendingTask(h, { kind: "video", kieTaskId: "k6" });
-    h.kie.tasks.set("k6", { state: "success", resultUrls: ["https://r/v.mp4"] });
-    h.headLength = undefined;
+    const id = await seedPendingTask(h, { kind: "video", kieTaskId: "k6b" });
+    h.kie.tasks.set("k6b", { state: "success", resultUrls: ["https://r/v.mp4"] });
+    h.headLength = 30 * 1024 * 1024;
     expect(await deliverTask(h.jobDeps, h.env, id)).toBe("delivered");
-    expect(h.sent("sendVideo").length).toBe(1);
+    expect(h.sent("sendVideo")).toHaveLength(1);
+    expect(h.sent("sendVideo")[0].payload.video).toBeInstanceOf(InputFile);
+  });
+
+  it("перехват оборвавшейся доставки → одно сообщение со ссылками и расходом, файлы не пересылаются", async () => {
+    const h = await makeHarness({ ACCESS_MODE: "public" }); await h.onboard();
+    const id = await seedPendingTask(h, { kind: "image", kieTaskId: "rc1" });
+    await h.env.DB.prepare("UPDATE tasks SET status = 'delivering', updated_at = ? WHERE id = ?").bind(Date.now() - 11 * 60_000, id).run();
+    const urls = ["https://r/1.png", "https://r/2.png"];
+    h.kie.tasks.set("rc1", { state: "success", resultUrls: urls, creditsConsumed: 24 });
+    expect(await deliverTask(h.jobDeps, h.env, id)).toBe("delivered");
+    expect(await status(h, id)).toBe("delivered");
+    const sends = sendCalls(h);
+    expect(sends).toHaveLength(1);
+    expect(sends[0].method).toBe("sendMessage");
+    expect(sends[0].payload.text).toBe(`${T.resultLinks(urls)}\n\n${T.spentOnly(24)}`);
+    expect(sends[0].payload.reply_markup.inline_keyboard[0].map((b: any) => b.callback_data)).toEqual([`res:again:${id}`, `res:edit:${id}`]);
+    expect(h.kie.calls.map((c) => c.method)).toEqual(["getTask"]);
+    expect(await deliverTask(h.jobDeps, h.env, id)).toBe("skipped");
   });
 
   it("ещё не готово → not_ready, статус pending", async () => {

@@ -155,7 +155,7 @@ describe("sweeper", () => {
     expect(failed).toBe(5);
   });
 
-  it("зависшая в delivering задача доставляется", async () => {
+  it("зависшая в delivering задача закрывается одной ссылкой, файлы заново не шлются", async () => {
     const h = await makeHarness(); await h.onboard();
     const now = Date.now();
     const id = await seedPendingTask(h, { kind: "image", kieTaskId: "s8" });
@@ -163,7 +163,8 @@ describe("sweeper", () => {
     h.kie.tasks.set("s8", { state: "success", resultUrls: ["https://r/1.png"] });
     await sweep(h.jobDeps, h.env, EVERY_5, now);
     expect(await status(h, id)).toBe("delivered");
-    expect(h.sent("sendDocument").length).toBe(1);
+    expect(h.sent("sendDocument").length).toBe(0);
+    expect(h.sent().map((c) => c.payload.text)).toEqual([T.resultLinks(["https://r/1.png"])]);
   });
 
   const twoUsers = async (h: Harness, now: number) => {

@@ -11,7 +11,8 @@ import type { TaskRow, TaskStatus } from "../types";
 
 const HTML = { parse_mode: "HTML" as const };
 const RETRY_WINDOW_MS = 60 * 60 * 1000;
-const MAX_VIDEO_BYTES = 50 * 1024 * 1024;
+const MAX_VIDEO_BYTES = 50 * 1024 * 1024;       // больше — Telegram не примет, только ссылка
+const MAX_URL_VIDEO_BYTES = 20 * 1024 * 1024;   // до стольких Telegram сам скачивает видео по ссылке
 
 export type DeliverResult = "delivered" | "failed" | "not_ready" | "skipped";
 
@@ -58,6 +59,16 @@ export async function deliverTask(deps: JobDeps, env: Env, taskId: number): Prom
     // Kie списал и сказал «готово», но файлов нет (скорее всего, другой формат ответа) — не молчим
     console.error(`kie result without files: model ${task.modelKey}, state ${result.state}`);
     return fail(deps, env, task, T.noResultFile, false);
+  }
+  // прошлая доставка оборвалась (лимит CPU/времени): файлы могли уже уйти, и повтор снова может оборваться —
+  // закрываем задачу одной ссылкой-сводкой, без повторной пересылки
+  if (from === "delivering") {
+    const spent = typeof result.creditsConsumed === "number" ? `\n\n${T.spentOnly(result.creditsConsumed)}` : "";
+    const ok = await deps.api
+      .sendMessage(task.chatId, T.resultLinks(result.resultUrls) + spent, { ...HTML, reply_markup: resultKeyboard(taskId) })
+      .then(() => true, () => false);
+    await to(ok ? "delivered" : "failed");
+    return ok ? "delivered" : "failed";
   }
 
   let sent = 0;
@@ -120,7 +131,10 @@ async function sendVideo(deps: JobDeps, task: TaskRow, url: string): Promise<boo
   } catch { /* размер неизвестен — пробуем отправить */ }
   const link = () => deps.api.sendMessage(task.chatId, T.videoTooBig(url), HTML).then(() => true, () => false);
   if (size !== null && size > MAX_VIDEO_BYTES) return link();
-  const ok = await deps.api.sendVideo(task.chatId, new InputFile(new URL(url))).then(() => true, () => false);
+  // до 20 МБ (или размер неизвестен) Telegram скачивает видео сам — байты не идут через Worker (лимит CPU);
+  // 20–50 МБ — только загрузкой файла
+  const video = size === null || size <= MAX_URL_VIDEO_BYTES ? url : new InputFile(new URL(url));
+  const ok = await deps.api.sendVideo(task.chatId, video).then(() => true, () => false);
   return ok || link();
 }
 
