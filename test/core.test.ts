@@ -14,6 +14,7 @@ it("повтор того же update_id обрабатывается один �
   await h.post(upd);
   await h.post(upd);
   expect(h.handledCount).toBe(1);
+  expect(h.sent().filter((c) => c.payload.text === T.whatToDo).length).toBe(1);
 });
 it("allowlist: чужой получает свой ID и ссылку, в БД не попадает", async () => {
   const h = await makeHarness({ ACCESS_MODE: "allowlist", ALLOWED_USER_IDS: "1", GITHUB_URL: "https://github.com/x/y" });

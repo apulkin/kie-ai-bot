@@ -125,5 +125,11 @@ describe("onboarding", () => {
     expect(h.sent().at(-1)!.payload.text).toBe(T.keyInstructions);
   });
 
-  it.todo("генерация до завершения настройки → просьба завершить (ob:resume) — Task 9");
+  it("генерация до завершения настройки → просьба завершить (ob:resume)", async () => {
+    const h = await makeHarness({ ACCESS_MODE: "public" });
+    await h.photo();
+    const m = h.sent().at(-1)!.payload;
+    expect(m.text).toBe(T.needSetup);
+    expect(m.reply_markup.inline_keyboard[0][0].callback_data).toBe("ob:resume");
+  });
 });

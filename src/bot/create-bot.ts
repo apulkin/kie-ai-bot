@@ -3,6 +3,7 @@ import { touchUser } from "../db/users";
 import type { Env } from "../env";
 import { T } from "../texts";
 import { accessDecision } from "./access";
+import { registerGeneration } from "./generation";
 import { registerOnboarding } from "./onboarding";
 import type { BotInfo, Deps, MyContext } from "./context";
 
@@ -30,7 +31,8 @@ export function createBot(env: Env, deps: Deps, botInfo: BotInfo): Bot<MyContext
 
   // (3) обработчики Tasks 9–12 подключаются здесь:
   registerOnboarding(bot);
-  // registerGeneration(bot); registerChat(bot); registerSettings(bot);
+  registerGeneration(bot);
+  // registerChat(bot); registerSettings(bot);
 
   // (4) ошибки: без ключей в логе
   bot.catch(async (err) => {
