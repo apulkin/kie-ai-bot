@@ -6,6 +6,7 @@ import { accessDecision } from "./access";
 import { registerChat } from "./chat-mode";
 import { registerGeneration } from "./generation";
 import { registerOnboarding } from "./onboarding";
+import { registerSettings } from "./settings";
 import type { BotInfo, Deps, MyContext } from "./context";
 
 export function createBot(env: Env, deps: Deps, botInfo: BotInfo): Bot<MyContext> {
@@ -33,8 +34,8 @@ export function createBot(env: Env, deps: Deps, botInfo: BotInfo): Bot<MyContext
   // (3) обработчики Tasks 9–12 подключаются здесь:
   registerOnboarding(bot);
   registerGeneration(bot);
+  registerSettings(bot);   // до чата: кнопки меню и команды не должны уходить в чат
   registerChat(bot);   // после generation: её текстовый обработчик сбрасывает flow и зовёт next()
-  // registerSettings(bot);
 
   // (4) ошибки: без ключей в логе
   bot.catch(async (err) => {
