@@ -7,6 +7,7 @@ export interface GenParams { kind: Kind; modelKey: string; prompt: string; aspec
 export interface UserRow {
   telegramId: number; chatId: number; kieKeyEnc: string | null; onboarding: Onboarding; awaitingKey: boolean;
   favorites: string[]; settings: { defaultAspect?: string }; chatModel: string | null; flow: Flow | null;
+  flowRaw: string | null;   // flow как строка из БД — для условного снятия (takeFlow)
   createdAt: number; lastSeenAt: number;
 }
 export type TaskStatus = "creating" | "pending" | "delivering" | "delivered" | "failed";

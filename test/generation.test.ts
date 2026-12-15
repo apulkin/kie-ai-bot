@@ -3,7 +3,7 @@ import { byKey, type MediaModel } from "../src/catalog/models";
 import { getKieKey, getUser } from "../src/db/users";
 import { KieError } from "../src/kie/errors";
 import { MENU, T } from "../src/texts";
-import { makeHarness, type Harness } from "./helpers/harness";
+import { makeHarness, syncUserReads, type Harness } from "./helpers/harness";
 
 const buttons = (p: any): string[] => p.reply_markup.inline_keyboard.flat().map((b: any) => b.callback_data);
 const creates = (h: Harness) => h.kie.calls.filter((c) => c.method === "createTask");
@@ -164,6 +164,29 @@ describe("генерация", () => {
     expect(creates(h).length).toBe(1);
     expect(h.sent("editMessageText").at(-1)!.payload.text).toBe(T.errors.no_credits);
     expect(await taskStatus(h)).toBe("failed");
+  });
+
+  it("два почти одновременных нажатия последнего шага → одна генерация", async () => {
+    const h = await makeHarness({ ACCESS_MODE: "public" });
+    await h.onboard();
+    await h.text(MENU.image);
+    await h.press("gen:m:nbpro");
+    await h.text("товар на белом фоне");
+    syncUserReads(h);
+    await Promise.all([h.press("gen:a:3:4"), h.press("gen:a:3:4")]);
+    expect(creates(h).length).toBe(1);
+    expect(h.sent().filter((c) => c.payload.text?.startsWith("⏳")).length).toBe(1);
+    expect((await getUser(h.env.DB, 1))!.flow).toBeNull();
+  });
+
+  it("два почти одновременных текста на шаге описания → одна генерация", async () => {
+    const h = await makeHarness({ ACCESS_MODE: "public" });
+    await h.onboard();
+    await textToImage(h);
+    await h.press(`res:edit:${await taskId(h)}`);
+    syncUserReads(h);
+    await Promise.all([h.text("новое описание"), h.text("новое описание")]);
+    expect(creates(h).length).toBe(2);
   });
 
   it("ключ не работает при создании задачи → режим ключа; новый ключ удаляется и не уходит в чат", async () => {

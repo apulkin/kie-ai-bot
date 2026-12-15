@@ -7,7 +7,7 @@ import {
   claimTask, getTaskByToken, getTaskRow, insertTask, listStaleTasks, setStatusMessage, setTaskCreated, setTaskStatus,
 } from "../src/db/tasks";
 import { markUpdateProcessed } from "../src/db/updates";
-import { deleteUserData, getKieKey, getUser, setKieKey, touchUser, updateUser } from "../src/db/users";
+import { deleteUserData, getKieKey, getUser, setKieKey, takeFlow, touchUser, updateUser } from "../src/db/users";
 import { P, TEST_KEY } from "./fixtures";
 
 const TABLES = ["users", "tasks", "chat_messages", "pending_photos", "media_groups", "processed_updates"];
@@ -45,6 +45,16 @@ describe("users", () => {
     expect(await getUser(env.DB, 1)).toMatchObject({
       flow: null, awaitingKey: true, onboarding: "key", chatModel: "gpt", settings: { defaultAspect: "16:9" }, favorites: ["nbpro"],
     });
+  });
+  it("takeFlow снимает сценарий, только если он не изменился с момента чтения", async () => {
+    await touchUser(env.DB, 1, 1, 0);
+    await updateUser(env.DB, 1, { flow: { step: "choose_aspect", kind: "image", withPhotos: false } });
+    const raw = (await getUser(env.DB, 1))!.flowRaw;
+    expect(raw).toBe(JSON.stringify({ step: "choose_aspect", kind: "image", withPhotos: false }));
+    expect(await takeFlow(env.DB, 1, raw)).toBe(true);
+    expect(await takeFlow(env.DB, 1, raw)).toBe(false);
+    expect((await getUser(env.DB, 1))!.flow).toBeNull();
+    expect(await takeFlow(env.DB, 1, null)).toBe(false);
   });
   it("deleteUserData удаляет данные только этого пользователя", async () => {
     await touchUser(env.DB, 1, 1, 0);

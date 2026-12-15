@@ -3,7 +3,7 @@ import { byKey, modelsOf, orderedAspects, type AnyModel, type MediaModel } from 
 import { nextStep } from "../catalog/flow";
 import { clearPendingPhotos, addPendingPhoto, getPendingPhotos, setPendingPhotos } from "../db/photos";
 import { getTaskRow } from "../db/tasks";
-import { updateUser } from "../db/users";
+import { takeFlow, updateUser } from "../db/users";
 import { startGeneration } from "../jobs/start-generation";
 import { MENU, T } from "../texts";
 import type { Flow, GenParams, Kind, PhotoRef } from "../types";
@@ -69,7 +69,8 @@ async function startFromFlow(ctx: MyContext, flow: Flow, model: MediaModel): Pro
     kind: flow.kind!, modelKey: model.key, prompt: flow.prompt ?? "", aspect: flow.aspect!,
     ...(flow.duration !== undefined ? { duration: flow.duration } : {}), photos,
   };
-  await saveFlow(ctx, null);
+  // снятие сценария — замок: запускает только тот update, который снял именно прочитанный flow
+  if (!(await takeFlow(ctx.env.DB, id, ctx.user.flowRaw))) return;
   await clearPendingPhotos(ctx.env.DB, id);
   await startGeneration({ ...ctx.deps, api: ctx.api }, ctx.env, { telegramId: id, chatId: ctx.chat!.id }, params);
 }

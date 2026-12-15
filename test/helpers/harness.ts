@@ -227,3 +227,47 @@ export async function seedPendingTask(
   await setTaskCreated(h.env.DB, id, o.kieTaskId, 777, Date.now());
   return id;
 }
+
+/**
+ * Гонка update-ов: первые n чтений пользователя (`SELECT * FROM users …`, его делает middleware)
+ * ждут друг друга уже с результатом на руках. Так каждый update видит одно и то же состояние,
+ * прочитанное до чужих записей, — как два почти одновременных нажатия.
+ */
+export function syncUserReads(h: Harness, n = 2): void {
+  const real = h.env.DB;
+  let arrived = 0;
+  let release!: () => void;
+  const allRead = new Promise<void>((r) => { release = r; });
+  const wrap = (stmt: D1PreparedStatement): D1PreparedStatement =>
+    new Proxy(stmt, {
+      get(t, p) {
+        if (p === "bind") return (...args: unknown[]) => wrap(t.bind(...args));
+        if (p === "first") {
+          return async (...args: [string?]) => {
+            const row = await t.first(...(args as [string]));
+            if (arrived < n) {
+              if (++arrived === n) release();
+              await allRead;
+            }
+            return row;
+          };
+        }
+        const v = (t as any)[p];
+        return typeof v === "function" ? v.bind(t) : v;
+      },
+    });
+  h.env.DB = new Proxy(real, {
+    get(t, p) {
+      if (p === "prepare") return (sql: string) => (sql.startsWith("SELECT * FROM users") ? wrap(t.prepare(sql)) : t.prepare(sql));
+      const v = (t as any)[p];
+      return typeof v === "function" ? v.bind(t) : v;
+    },
+  });
+}
+
+/** Метод Telegram API отвечает ошибкой, начиная с nth-го вызова (неудачный вызов в h.calls не попадает). */
+export function failOn(h: Harness, method: string, nth = 1): void {
+  let n = 0;
+  h.bot.api.config.use(async (prev, m, payload, signal) =>
+    m === method && ++n >= nth ? ({ ok: false, error_code: 400, description: "boom" } as any) : prev(m, payload, signal));
+}

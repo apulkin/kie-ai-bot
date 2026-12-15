@@ -14,6 +14,7 @@ function toUser(r: Record<string, unknown>): UserRow {
     settings: JSON.parse(r.settings as string),
     chatModel: (r.chat_model as string | null) ?? null,
     flow: r.flow ? JSON.parse(r.flow as string) : null,
+    flowRaw: (r.flow as string | null) ?? null,
     createdAt: r.created_at as number,
     lastSeenAt: r.last_seen_at as number,
   };
@@ -37,7 +38,7 @@ export async function touchUser(db: D1Database, id: number, chatId: number, now:
 export async function updateUser(
   db: D1Database,
   id: number,
-  patch: Partial<Omit<UserRow, "telegramId" | "createdAt">>,
+  patch: Partial<Omit<UserRow, "telegramId" | "createdAt" | "flowRaw">>,
 ): Promise<void> {
   const cols: Record<string, string> = {
     chatId: "chat_id", kieKeyEnc: "kie_key_enc", onboarding: "onboarding", awaitingKey: "awaiting_key",
@@ -57,6 +58,16 @@ export async function updateUser(
   }
   if (!sets.length) return;
   await db.prepare(`UPDATE users SET ${sets.join(", ")} WHERE telegram_id = ?`).bind(...vals, id).run();
+}
+
+/**
+ * Снимает сценарий, только если в БД всё ещё та же строка, что была прочитана (raw).
+ * true — снял именно этот вызов; два одновременных update не запустят одну генерацию дважды.
+ */
+export async function takeFlow(db: D1Database, id: number, raw: string | null): Promise<boolean> {
+  if (raw === null) return false;
+  const r = await db.prepare("UPDATE users SET flow = NULL WHERE telegram_id = ? AND flow = ?").bind(id, raw).run();
+  return r.meta.changes === 1;
 }
 
 export async function setKieKey(db: D1Database, id: number, plainKey: string, encKeyB64: string): Promise<void> {
