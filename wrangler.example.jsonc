@@ -1,0 +1,12 @@
+{
+  "name": "kie-ai-bot",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "d1_databases": [{ "binding": "DB", "database_name": "kie-ai-bot", "database_id": "REPLACE_WITH_D1_ID", "migrations_dir": "migrations" }],
+  "queues": {
+    "producers": [{ "binding": "JOBS", "queue": "kie-ai-bot-jobs" }],
+    "consumers": [{ "queue": "kie-ai-bot-jobs", "max_batch_size": 1, "max_retries": 0 }]
+  },
+  "triggers": { "crons": ["*/5 * * * *", "0 3 * * *"] },
+  "vars": { "ACCESS_MODE": "allowlist", "ALLOWED_USER_IDS": "", "CLOSED": "false", "INACTIVE_DAYS": "90", "GITHUB_URL": "" }
+}
