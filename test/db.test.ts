@@ -89,6 +89,16 @@ describe("tasks", () => {
     expect((await listStaleTasks(env.DB, 180_001)).map((t) => t.id)).toEqual([id]);
     expect(await listStaleTasks(env.DB, 100_000)).toEqual([]);
   });
+  it("listStaleTasks: delivering старше 10 минут попадает в список, свежий — нет", async () => {
+    const stuck = await newTask("d1");
+    await setTaskCreated(env.DB, stuck, "kie-d1", 5, 0);
+    await setTaskStatus(env.DB, stuck, "delivering", 1000);
+    const fresh = await newTask("d2");
+    await setTaskCreated(env.DB, fresh, "kie-d2", 6, 0);
+    await setTaskStatus(env.DB, fresh, "delivering", 500_000);
+    expect((await listStaleTasks(env.DB, 1000 + 600_001)).map((t) => t.id)).toEqual([stuck]);
+    expect(await listStaleTasks(env.DB, 1000 + 600_000)).toEqual([]);
+  });
 });
 
 describe("photos", () => {

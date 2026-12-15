@@ -10,6 +10,10 @@ import { deliverTask } from "./deliver";
 const NIGHTLY_CRON = "0 3 * * *";
 const DAY_MS = 86_400_000;
 const GIVE_UP_MS = 60 * 60 * 1000;
+const STALE_DELIVERY_LIMIT = 4;     // Workers Free: ≤ 50 subrequests на запуск, одна доставка ≈ 6–8 fetch
+const STUCK_CREATING_LIMIT = 5;     // каждая — одна правка/отправка сообщения
+const STALE_AGE_MS = 180_000;
+const STUCK_CREATING_AGE_MS = 600_000;
 
 /** Расписание: досылка зависших задач, закрытие безнадёжных, ночная очистка; в режиме «закрыт» — только wipeAll. */
 export async function sweep(deps: JobDeps, env: Env, cron: string, now: number): Promise<void> {
@@ -18,10 +22,10 @@ export async function sweep(deps: JobDeps, env: Env, cron: string, now: number):
     return;
   }
 
-  for (const task of await listStuckCreating(env.DB, now)) {
+  for (const task of await listStuckCreating(env.DB, now, STUCK_CREATING_AGE_MS, STUCK_CREATING_LIMIT)) {
     await guarded("stuck task", () => failTask(deps, env, task, T.errors.other, now));
   }
-  for (const task of await listStaleTasks(env.DB, now)) {
+  for (const task of await listStaleTasks(env.DB, now, STALE_AGE_MS, STALE_DELIVERY_LIMIT)) {
     await guarded("stale task", async () => {
       const result = await deliverTask(deps, env, task.id);
       if (result === "not_ready" && now - task.createdAt > GIVE_UP_MS) {

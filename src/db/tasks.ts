@@ -69,8 +69,10 @@ export async function claimTask(db: D1Database, id: number, now: number, staleMs
 
 export async function listStaleTasks(db: D1Database, now: number, olderThanMs = 180_000, limit = 20): Promise<TaskRow[]> {
   const r = await db
-    .prepare("SELECT * FROM tasks WHERE status = 'pending' AND updated_at < ? ORDER BY updated_at LIMIT ?")
-    .bind(now - olderThanMs, limit)
+    .prepare(
+      "SELECT * FROM tasks WHERE (status = 'pending' AND updated_at < ?) OR (status = 'delivering' AND updated_at < ?) ORDER BY updated_at LIMIT ?",
+    )
+    .bind(now - olderThanMs, now - 600_000, limit)
     .all<Record<string, unknown>>();
   return r.results.map(toTask);
 }

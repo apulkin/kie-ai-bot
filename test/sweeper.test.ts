@@ -108,6 +108,37 @@ describe("sweeper", () => {
     expect(await status(h, b)).toBe("delivered");
   });
 
+  it("за запуск не больше 4 зависших и 5 застрявших creating", async () => {
+    const h = await makeHarness(); await h.onboard();
+    const now = Date.now();
+    for (let i = 0; i < 6; i++) {
+      const id = await seedPendingTask(h, { kind: "image", kieTaskId: `L${i}` });
+      await age(h, id, now, 10 + i);
+    }
+    for (let i = 0; i < 7; i++) {
+      await insertTask(h.env.DB, {
+        telegramId: 1, chatId: 1, kind: "image", modelKey: "nbpro",
+        params: { kind: "image", modelKey: "nbpro", prompt: "p", aspect: "1:1", photos: [] },
+        callbackToken: `creating-${i}`, now: now - 20 * MIN,
+      });
+    }
+    await sweep(h.jobDeps, h.env, EVERY_5, now);
+    expect(getTaskCalls(h).length).toBe(4);
+    const failed = await h.env.DB.prepare("SELECT COUNT(*) AS c FROM tasks WHERE status = 'failed'").first<number>("c");
+    expect(failed).toBe(5);
+  });
+
+  it("зависшая в delivering задача доставляется", async () => {
+    const h = await makeHarness(); await h.onboard();
+    const now = Date.now();
+    const id = await seedPendingTask(h, { kind: "image", kieTaskId: "s8" });
+    await h.env.DB.prepare("UPDATE tasks SET status = 'delivering', updated_at = ? WHERE id = ?").bind(now - 11 * MIN, id).run();
+    h.kie.tasks.set("s8", { state: "success", resultUrls: ["https://r/1.png"] });
+    await sweep(h.jobDeps, h.env, EVERY_5, now);
+    expect(await status(h, id)).toBe("delivered");
+    expect(h.sent("sendDocument").length).toBe(1);
+  });
+
   const twoUsers = async (h: Harness, now: number) => {
     await touchUser(h.env.DB, 10, 10, now - 91 * DAY);
     await touchUser(h.env.DB, 11, 11, now - 1 * DAY);
