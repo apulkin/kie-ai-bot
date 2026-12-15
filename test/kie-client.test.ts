@@ -48,6 +48,10 @@ describe("kie client", () => {
     expect(calls[0].url).toBe("https://api.kie.ai/api/v1/jobs/recordInfo?taskId=t-1");
     expect(calls[0].method).toBe("GET");
   });
+  it("getTask: resultJson уже объектом", async () => {
+    const { fetchFn } = fakeFetch([{ code: 200, data: { state: "success", resultJson: { resultUrls: ["https://r/o.png"] } } }]);
+    expect((await createKieClient("k", { fetchFn }).getTask("t-1")).resultUrls).toEqual(["https://r/o.png"]);
+  });
   it("getTask: fallback на response.resultUrls и info.resultUrls, failMsg", async () => {
     const { fetchFn } = fakeFetch([
       { code: 200, data: { state: "success", response: { resultUrls: ["https://r/a"] } } },

@@ -49,12 +49,20 @@ export async function deliverTask(deps: JobDeps, env: Env, taskId: number): Prom
     await setTaskStatus(env.DB, taskId, "pending", deps.now());
     return "not_ready";
   }
+  if (result.resultUrls.length === 0) {
+    // Kie списал и сказал «готово», но файлов нет (скорее всего, другой формат ответа) — не молчим
+    console.error(`kie result without files: model ${task.modelKey}, state ${result.state}`);
+    return fail(deps, env, task, T.noResultFile, false);
+  }
 
   let sent = 0;
   const unsent: string[] = [];
   for (const [i, url] of result.resultUrls.entries()) {
-    const ok = task.kind === "image" ? await sendImage(deps, task, url, i + 1) : await sendVideo(deps, task, url);
-    if (ok) sent++;
+    if (task.kind === "image") {
+      const r = await sendImage(deps, task, url, i + 1);
+      if (r.preview || r.original) sent++;
+      if (!r.original) unsent.push(url);   // без оригинала — ссылка на него, даже если превью ушло
+    } else if (await sendVideo(deps, task, url)) sent++;
     else unsent.push(url);
   }
   if (sent === 0) {
@@ -90,14 +98,14 @@ function extOf(url: string, fallback: string): string {
   }
 }
 
-/** true — в чат ушёл хотя бы один файл (превью или оригинал). */
-async function sendImage(deps: JobDeps, task: TaskRow, url: string, n: number): Promise<boolean> {
+/** Что ушло в чат: превью (сжатое фото) и оригинал (файл). */
+async function sendImage(deps: JobDeps, task: TaskRow, url: string, n: number): Promise<{ preview: boolean; original: boolean }> {
   // превью: Telegram отвергает фото > 10 МБ — тогда остаётся только оригинал
   const preview = await deps.api.sendPhoto(task.chatId, new InputFile(new URL(url))).then(() => true, () => false);
-  const doc = await deps.api
+  const original = await deps.api
     .sendDocument(task.chatId, new InputFile(new URL(url), `result-${n}.${extOf(url, "png")}`))
     .then(() => true, () => false);
-  return preview || doc;
+  return { preview, original };
 }
 
 /** true — видео или сообщение со ссылкой доставлено. */
@@ -114,9 +122,10 @@ async function sendVideo(deps: JobDeps, task: TaskRow, url: string): Promise<boo
   return ok || link();
 }
 
-async function fail(deps: JobDeps, env: Env, task: TaskRow, text: string): Promise<"failed"> {
+/** retry — кнопка «Попробовать снова» (новое списание); не нужна, если Kie уже списал за результат. */
+async function fail(deps: JobDeps, env: Env, task: TaskRow, text: string, retry = true): Promise<"failed"> {
   await setTaskStatus(env.DB, task.id, "failed", deps.now());
-  const opts = { ...HTML, reply_markup: retryKeyboard(task.id) };
+  const opts = retry ? { ...HTML, reply_markup: retryKeyboard(task.id) } : HTML;
   try {
     if (task.statusMessageId === null) throw new Error("no status message");
     await deps.api.editMessageText(task.chatId, task.statusMessageId, text, opts);

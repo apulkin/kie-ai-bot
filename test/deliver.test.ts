@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { deleteUserData } from "../src/db/users";
 import { deliverTask } from "../src/jobs/deliver";
 import { handleKieCallback } from "../src/routes";
@@ -127,6 +127,42 @@ describe("доставка результата", () => {
     expect(h.sent().some((c) => c.payload.text?.includes("https://r/2.png") && c.payload.text.includes("14 дней"))).toBe(true);
     expect(await deliverTask(h.jobDeps, h.env, id)).toBe("skipped");
     expect(h.sent("sendDocument").length).toBe(1);
+  });
+
+  it("превью ушло, а оригинал (документ) нет → ссылка на оригинал, delivered", async () => {
+    const h = await makeHarness({ ACCESS_MODE: "public" }); await h.onboard();
+    const id = await seedPendingTask(h, { kind: "image", kieTaskId: "o1" });
+    h.kie.tasks.set("o1", { state: "success", resultUrls: ["https://r/orig.png"], creditsConsumed: 24 });
+    failOn(h, "sendDocument");
+    expect(await deliverTask(h.jobDeps, h.env, id)).toBe("delivered");
+    expect(h.sent("sendPhoto")).toHaveLength(1);
+    expect(h.sent().some((c) => c.payload.text?.includes("https://r/orig.png") && c.payload.text.includes("14 дней"))).toBe(true);
+    expect(await status(h, id)).toBe("delivered");
+  });
+
+  it("Kie: успех без ссылок на файлы → сразу failed, понятный текст без кнопки повтора, в логе модель", async () => {
+    const h = await makeHarness({ ACCESS_MODE: "public" }); await h.onboard();
+    const id = await seedPendingTask(h, { kind: "image", kieTaskId: "e1" });
+    h.kie.tasks.set("e1", { state: "success", resultUrls: [], creditsConsumed: 24 });
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    let result;
+    let logged = "";
+    try {
+      result = await deliverTask(h.jobDeps, h.env, id);
+    } finally {
+      logged = JSON.stringify(log.mock.calls);
+      log.mockRestore();
+    }
+    expect(result).toBe("failed");
+    expect(await status(h, id)).toBe("failed");
+    const e = h.sent("editMessageText").at(-1)!.payload;
+    expect(e).toMatchObject({ message_id: 777, text: T.noResultFile });
+    expect(e.reply_markup).toBeUndefined();
+    expect(T.noResultFile).not.toContain("не списыва");
+    expect(h.sent("sendPhoto").length + h.sent("sendDocument").length).toBe(0);
+    expect(logged).toContain("nbpro");
+    expect(logged).toContain("success");
+    expect(logged).not.toContain("test-kie-key-0001");
   });
 
   it("getCredits упал после отправки → файлы один раз, delivered, spentOnly", async () => {

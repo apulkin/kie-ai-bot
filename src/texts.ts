@@ -96,6 +96,7 @@ GPT, Claude, Gemini, Nano Banana, Veo, Kling и другие топовые мо
     `Не удалось отправить файл в чат, вот ссылка (действует 14 дней):\n${urls.map(escapeHtml).join("\n")}`,
   spent: (spent: number, left: number) => `Списано ${formatCredits(spent)} кр., осталось ${formatCredits(left)}`,
   failed: (msg: string) => `${escapeHtml(msg)}\nКредиты за неудачную генерацию не списываются`,
+  noResultFile: "Kie сообщил, что генерация готова, но не прислал файл. Проверьте результат в личном кабинете Kie.",
 
   errors: {
     bad_key: "Ключ не работает. Пришлите новый",

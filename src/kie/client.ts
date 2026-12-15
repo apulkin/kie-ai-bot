@@ -85,6 +85,8 @@ export function createKieClient(
         } catch {
           resultUrls = undefined;
         }
+      } else if (d.resultJson && typeof d.resultJson === "object") {
+        resultUrls = d.resultJson.resultUrls;   // некоторые модели отдают resultJson уже объектом
       }
       const urls: string[] = resultUrls ?? d.response?.resultUrls ?? d.info?.resultUrls ?? [];
       return { state: d.state, resultUrls: urls, creditsConsumed: d.creditsConsumed, failMsg: d.failMsg || undefined };
