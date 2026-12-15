@@ -41,18 +41,45 @@ describe("sweeper", () => {
     expect(await status(h, id)).toBe("pending");
   });
 
-  it("задача старше часа и Kie ещё генерирует → failed и сообщение о тайм-ауте", async () => {
+  it("задача старше часа и Kie ещё генерирует → expired, «пришлю, если придёт», без кнопки повтора", async () => {
     const h = await makeHarness(); await h.onboard();
     const now = Date.now();
     const id = await seedPendingTask(h, { kind: "image", kieTaskId: "s3" });
     await age(h, id, now, 10, 61);
     h.kie.tasks.set("s3", { state: "generating", resultUrls: [] });
     await sweep(h.jobDeps, h.env, EVERY_5, now);
-    expect(await status(h, id)).toBe("failed");
+    expect(await status(h, id)).toBe("expired");
     const edit = h.sent("editMessageText");
     expect(edit.length).toBe(1);
     expect(edit[0].payload.message_id).toBe(777);
-    expect(edit[0].payload.text).toBe(T.errors.timeout);
+    expect(edit[0].payload.text).toBe(T.resultLate);
+    expect(edit[0].payload.reply_markup).toBeUndefined();
+  });
+
+  it("expired больше не опрашивается расписанием", async () => {
+    const h = await makeHarness(); await h.onboard();
+    const now = Date.now();
+    const id = await seedPendingTask(h, { kind: "image", kieTaskId: "s3b" });
+    await h.env.DB.prepare("UPDATE tasks SET status = 'expired', updated_at = ?, created_at = ? WHERE id = ?")
+      .bind(now - 30 * MIN, now - 90 * MIN, id).run();
+    await sweep(h.jobDeps, h.env, EVERY_5, now);
+    expect(getTaskCalls(h)).toEqual([]);
+    expect(await status(h, id)).toBe("expired");
+    expect(h.calls).toEqual([]);
+  });
+
+  it("пока шёл опрос, задачу доставил другой обработчик → отказ от ожидания её не трогает", async () => {
+    const h = await makeHarness(); await h.onboard();
+    const now = Date.now();
+    const id = await seedPendingTask(h, { kind: "image", kieTaskId: "s3c" });
+    await age(h, id, now, 10, 61);
+    h.kie.getTask = async () => {
+      await h.env.DB.prepare("UPDATE tasks SET status = 'delivered' WHERE id = ?").bind(id).run();
+      return { state: "generating", resultUrls: [] };
+    };
+    await sweep(h.jobDeps, h.env, EVERY_5, now);
+    expect(await status(h, id)).toBe("delivered");
+    expect(h.sent("editMessageText")).toEqual([]);
   });
 
   it("не старше часа и Kie ещё генерирует → остаётся pending", async () => {

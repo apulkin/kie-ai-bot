@@ -10,7 +10,8 @@ export interface UserRow {
   flowRaw: string | null;   // flow как строка из БД — для условного снятия (takeFlow)
   createdAt: number; lastSeenAt: number;
 }
-export type TaskStatus = "creating" | "pending" | "delivering" | "delivered" | "failed";
+// expired — бот перестал ждать (60 мин), но поздний результат от Kie ещё доставит по уведомлению
+export type TaskStatus = "creating" | "pending" | "delivering" | "delivered" | "failed" | "expired";
 export interface TaskRow {
   id: number; telegramId: number; chatId: number; kind: Kind; modelKey: string; params: GenParams;
   callbackToken: string; kieTaskId: string | null; status: TaskStatus; statusMessageId: number | null;

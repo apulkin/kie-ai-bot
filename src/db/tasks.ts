@@ -57,12 +57,35 @@ export async function getTaskByToken(db: D1Database, token: string): Promise<Tas
   return r ? toTask(r) : null;
 }
 
-export async function claimTask(db: D1Database, id: number, now: number, staleMs = 600_000): Promise<boolean> {
+/** Доставка, которая не обновлялась дольше этого, считается оборвавшейся. */
+export const STALE_DELIVERING_MS = 600_000;
+
+/** Откуда взята задача на доставку: из ожидания, после отказа ждать, или перехвачена зависшая доставка. */
+export type ClaimedFrom = "pending" | "expired" | "delivering";
+
+/**
+ * Атомарно забирает задачу на доставку (→ delivering). Возвращает прежний статус;
+ * "delivering" — перехват зависшей доставки. null — задачу уже взял кто-то другой.
+ */
+export async function claimTask(
+  db: D1Database, id: number, now: number, staleMs = STALE_DELIVERING_MS,
+): Promise<ClaimedFrom | null> {
+  // batch в D1 — одна транзакция: прочитанный статус — именно тот, что заменило обновление
+  const [before, upd] = await db.batch([
+    db.prepare("SELECT status FROM tasks WHERE id = ?").bind(id),
+    db.prepare(
+      "UPDATE tasks SET status = 'delivering', updated_at = ? WHERE id = ? AND (status IN ('pending', 'expired') OR (status = 'delivering' AND updated_at < ?))",
+    ).bind(now, id, now - staleMs),
+  ]);
+  if (upd!.meta.changes !== 1) return null;
+  return (before!.results[0] as { status: ClaimedFrom }).status;
+}
+
+/** Меняет статус, только если задача всё ещё в from. true — сменил именно этот вызов. */
+export async function moveTask(db: D1Database, id: number, from: TaskStatus, to: TaskStatus, now: number): Promise<boolean> {
   const r = await db
-    .prepare(
-      "UPDATE tasks SET status = 'delivering', updated_at = ? WHERE id = ? AND (status = 'pending' OR (status = 'delivering' AND updated_at < ?))",
-    )
-    .bind(now, id, now - staleMs)
+    .prepare("UPDATE tasks SET status = ?, updated_at = ? WHERE id = ? AND status = ?")
+    .bind(to, now, id, from)
     .run();
   return r.meta.changes === 1;
 }
@@ -72,7 +95,7 @@ export async function listStaleTasks(db: D1Database, now: number, olderThanMs = 
     .prepare(
       "SELECT * FROM tasks WHERE (status = 'pending' AND updated_at < ?) OR (status = 'delivering' AND updated_at < ?) ORDER BY updated_at LIMIT ?",
     )
-    .bind(now - olderThanMs, now - 600_000, limit)
+    .bind(now - olderThanMs, now - STALE_DELIVERING_MS, limit)
     .all<Record<string, unknown>>();
   return r.results.map(toTask);
 }

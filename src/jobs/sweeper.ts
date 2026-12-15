@@ -1,7 +1,8 @@
+import type { InlineKeyboard } from "grammy";
 import { retryKeyboard } from "../bot/keyboards";
 import type { JobDeps } from "../bot/context";
 import { deleteInactiveUsers, pruneOld, wipeAll } from "../db/maintenance";
-import { listStaleTasks, listStuckCreating, setTaskStatus } from "../db/tasks";
+import { listStaleTasks, listStuckCreating, moveTask } from "../db/tasks";
 import type { Env } from "../env";
 import { T } from "../texts";
 import type { TaskRow } from "../types";
@@ -23,13 +24,20 @@ export async function sweep(deps: JobDeps, env: Env, cron: string, now: number):
   }
 
   for (const task of await listStuckCreating(env.DB, now, STUCK_CREATING_AGE_MS, STUCK_CREATING_LIMIT)) {
-    await guarded("stuck task", () => failTask(deps, env, task, T.errors.other, now));
+    await guarded("stuck task", async () => {
+      if (await moveTask(env.DB, task.id, "creating", "failed", now)) {
+        await tellUser(deps, task, T.errors.other, retryKeyboard(task.id));
+      }
+    });
   }
   for (const task of await listStaleTasks(env.DB, now, STALE_AGE_MS, STALE_DELIVERY_LIMIT)) {
     await guarded("stale task", async () => {
       const result = await deliverTask(deps, env, task.id);
-      if (result === "not_ready" && now - task.createdAt > GIVE_UP_MS) {
-        await failTask(deps, env, task, T.errors.timeout, now);
+      // час без результата: перестаём опрашивать, но поздний результат по уведомлению ещё доставим.
+      // Кнопки повтора нет: Kie может закончить и списать за эту задачу.
+      if (result === "not_ready" && now - task.createdAt > GIVE_UP_MS
+        && await moveTask(env.DB, task.id, "pending", "expired", now)) {
+        await tellUser(deps, task, T.resultLate);
       }
     });
   }
@@ -51,9 +59,9 @@ async function guarded(what: string, fn: () => Promise<unknown>): Promise<void> 
   }
 }
 
-async function failTask(deps: JobDeps, env: Env, task: TaskRow, text: string, now: number): Promise<void> {
-  await setTaskStatus(env.DB, task.id, "failed", now);
-  const opts = { parse_mode: "HTML" as const, reply_markup: retryKeyboard(task.id) };
+/** Правит «Генерирую…» (или шлёт новое сообщение, если правка не удалась). */
+async function tellUser(deps: JobDeps, task: TaskRow, text: string, keyboard?: InlineKeyboard): Promise<void> {
+  const opts = { parse_mode: "HTML" as const, ...(keyboard ? { reply_markup: keyboard } : {}) };
   try {
     if (task.statusMessageId === null) throw new Error("no status message");
     await deps.api.editMessageText(task.chatId, task.statusMessageId, text, opts);

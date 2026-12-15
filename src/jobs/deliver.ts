@@ -2,12 +2,12 @@ import { InputFile } from "grammy";
 import { retryKeyboard, resultKeyboard } from "../bot/keyboards";
 import type { JobDeps } from "../bot/context";
 import { byKey, type MediaModel } from "../catalog/models";
-import { claimTask, getTaskRow, setTaskStatus } from "../db/tasks";
+import { claimTask, getTaskRow, moveTask } from "../db/tasks";
 import { getKieKey } from "../db/users";
 import type { Env } from "../env";
 import { classifyKieError, KieError } from "../kie/errors";
 import { T } from "../texts";
-import type { TaskRow } from "../types";
+import type { TaskRow, TaskStatus } from "../types";
 
 const HTML = { parse_mode: "HTML" as const };
 const RETRY_WINDOW_MS = 60 * 60 * 1000;
@@ -15,17 +15,26 @@ const MAX_VIDEO_BYTES = 50 * 1024 * 1024;
 
 export type DeliverResult = "delivered" | "failed" | "not_ready" | "skipped";
 
-/** Забирает результат из Kie (по ключу пользователя) и отправляет его в чат. Безопасно вызывать повторно. */
+/**
+ * Забирает результат из Kie (по ключу пользователя) и отправляет его в чат. Безопасно вызывать повторно.
+ * Все переходы после захвата — только из delivering: если задачу тем временем забрал другой
+ * обработчик, этот ничего не перезаписывает и в чат не пишет ("skipped").
+ */
 export async function deliverTask(deps: JobDeps, env: Env, taskId: number): Promise<DeliverResult> {
-  if (!(await claimTask(env.DB, taskId, deps.now()))) return "skipped";
+  const from = await claimTask(env.DB, taskId, deps.now());
+  if (!from) return "skipped";
+  const to = (status: TaskStatus) => moveTask(env.DB, taskId, "delivering", status, deps.now());
+  // ещё не готово — возвращаем туда, откуда взяли: expired остаётся expired (расписание его не опрашивает)
+  const requeue = async (): Promise<DeliverResult> => ((await to(from === "expired" ? "expired" : "pending")) ? "not_ready" : "skipped");
+
   const task = await getTaskRow(env.DB, taskId);
   if (!task || !task.kieTaskId) {
-    await setTaskStatus(env.DB, taskId, "failed", deps.now());
+    await to("failed");
     return "skipped";
   }
   const apiKey = await getKieKey(env.DB, task.telegramId, env.ENCRYPTION_KEY);
   if (!apiKey) {
-    await setTaskStatus(env.DB, taskId, "failed", deps.now());
+    await to("failed");
     return "skipped";
   }
 
@@ -40,15 +49,11 @@ export async function deliverTask(deps: JobDeps, env: Env, taskId: number): Prom
     }
     // проверка бесплатна: вернём в очередь, догонит расписание
     if (!(e instanceof KieError)) console.error("getTask failed:", e instanceof Error ? e.message : "unknown");
-    await setTaskStatus(env.DB, taskId, "pending", deps.now());
-    return "not_ready";
+    return requeue();
   }
 
   if (result.state === "fail") return fail(deps, env, task, T.failed(result.failMsg ?? ""));
-  if (result.state !== "success") {
-    await setTaskStatus(env.DB, taskId, "pending", deps.now());
-    return "not_ready";
-  }
+  if (result.state !== "success") return requeue();
   if (result.resultUrls.length === 0) {
     // Kie списал и сказал «готово», но файлов нет (скорее всего, другой формат ответа) — не молчим
     console.error(`kie result without files: model ${task.modelKey}, state ${result.state}`);
@@ -66,12 +71,9 @@ export async function deliverTask(deps: JobDeps, env: Env, taskId: number): Prom
     else unsent.push(url);
   }
   if (sent === 0) {
-    if (deps.now() - task.createdAt < RETRY_WINDOW_MS) {
-      // ничего не ушло в чат: вернём в очередь, расписание попробует снова
-      await setTaskStatus(env.DB, taskId, "pending", deps.now());
-      return "not_ready";
-    }
-    await setTaskStatus(env.DB, taskId, "failed", deps.now());
+    // ничего не ушло в чат: вернём в очередь, расписание попробует снова
+    if (deps.now() - task.createdAt < RETRY_WINDOW_MS) return requeue();
+    if (!(await to("failed"))) return "skipped";
     if (unsent.length) await deps.api.sendMessage(task.chatId, T.resultLinks(unsent), HTML).catch(() => {});
     return "failed";
   }
@@ -85,7 +87,7 @@ export async function deliverTask(deps: JobDeps, env: Env, taskId: number): Prom
   if (task.statusMessageId !== null) {
     await deps.api.deleteMessage(task.chatId, task.statusMessageId).catch(() => {});
   }
-  await setTaskStatus(env.DB, taskId, "delivered", deps.now());
+  await to("delivered");
   return "delivered";
 }
 
@@ -123,8 +125,8 @@ async function sendVideo(deps: JobDeps, task: TaskRow, url: string): Promise<boo
 }
 
 /** retry — кнопка «Попробовать снова» (новое списание); не нужна, если Kie уже списал за результат. */
-async function fail(deps: JobDeps, env: Env, task: TaskRow, text: string, retry = true): Promise<"failed"> {
-  await setTaskStatus(env.DB, task.id, "failed", deps.now());
+async function fail(deps: JobDeps, env: Env, task: TaskRow, text: string, retry = true): Promise<"failed" | "skipped"> {
+  if (!(await moveTask(env.DB, task.id, "delivering", "failed", deps.now()))) return "skipped";
   const opts = retry ? { ...HTML, reply_markup: retryKeyboard(task.id) } : HTML;
   try {
     if (task.statusMessageId === null) throw new Error("no status message");

@@ -24,6 +24,6 @@ export async function pruneOld(db: D1Database, now: number): Promise<void> {
     db.prepare("DELETE FROM processed_updates WHERE created_at < ?").bind(now - 2 * DAY_MS),
     db.prepare("DELETE FROM media_groups WHERE created_at < ?").bind(now - 2 * DAY_MS),
     db.prepare("DELETE FROM pending_photos WHERE created_at < ?").bind(now - DAY_MS),
-    db.prepare("DELETE FROM tasks WHERE status IN ('delivered', 'failed') AND updated_at < ?").bind(now - 30 * DAY_MS),
+    db.prepare("DELETE FROM tasks WHERE status IN ('delivered', 'failed', 'expired') AND updated_at < ?").bind(now - 30 * DAY_MS),
   ]);
 }

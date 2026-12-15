@@ -49,7 +49,8 @@ export async function handleKieCallback(req: Request, env: Env, deps: JobDeps): 
   const token = new URL(req.url).searchParams.get("t");
   if (token) {
     const task = await getTaskByToken(env.DB, token);
-    if (task && task.status === "pending") {
+    // expired — бот перестал ждать, но поздний результат всё равно доставляем
+    if (task && (task.status === "pending" || task.status === "expired")) {
       deps.waitUntil(deliverTask(deps, env, task.id).catch((e) => {
         console.error("deliver failed:", e instanceof Error ? e.message : "unknown");
       }));

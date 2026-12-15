@@ -4,7 +4,7 @@ import { addChatMessage, clearHistory, getHistory, pruneHistory } from "../src/d
 import { deleteInactiveUsers, pruneOld, wipeAll } from "../src/db/maintenance";
 import { addPendingPhoto, clearPendingPhotos, getPendingPhotos, setPendingPhotos } from "../src/db/photos";
 import {
-  claimTask, getTaskByToken, getTaskRow, insertTask, listStaleTasks, setStatusMessage, setTaskCreated, setTaskStatus,
+  claimTask, getTaskByToken, getTaskRow, insertTask, listStaleTasks, moveTask, setStatusMessage, setTaskCreated, setTaskStatus,
 } from "../src/db/tasks";
 import { markUpdateProcessed } from "../src/db/updates";
 import { deleteUserData, getKieKey, getUser, setKieKey, takeFlow, touchUser, updateUser } from "../src/db/users";
@@ -83,12 +83,26 @@ describe("tasks", () => {
     expect(await getTaskRow(env.DB, id)).toMatchObject({ status: "failed", statusMessageId: 11, updatedAt: 20 });
     expect(await getTaskRow(env.DB, 999)).toBeNull();
   });
-  it("claimTask выдаёт задачу только одному", async () => {
+  it("claimTask выдаёт задачу только одному и говорит, откуда взял", async () => {
     const id = await newTask();
     await setTaskCreated(env.DB, id, "kie-1", 5, 0);
-    expect(await claimTask(env.DB, id, 1000)).toBe(true);
-    expect(await claimTask(env.DB, id, 1000)).toBe(false);
-    expect(await claimTask(env.DB, id, 1000 + 600_001)).toBe(true); // зависшая доставка
+    expect(await claimTask(env.DB, id, 1000)).toBe("pending");
+    expect(await claimTask(env.DB, id, 1000)).toBeNull();
+    expect(await claimTask(env.DB, id, 1000 + 600_001)).toBe("delivering"); // зависшая доставка
+    const late = await newTask("t-late");
+    await setTaskStatus(env.DB, late, "expired", 0);
+    expect(await claimTask(env.DB, late, 1000)).toBe("expired");
+    expect(await getTaskRow(env.DB, late)).toMatchObject({ status: "delivering", updatedAt: 1000 });
+    const done = await newTask("t-done");
+    await setTaskStatus(env.DB, done, "delivered", 0);
+    expect(await claimTask(env.DB, done, 1000 + 600_001)).toBeNull();
+  });
+  it("moveTask меняет статус, только если он ещё прежний", async () => {
+    const id = await newTask();
+    expect(await moveTask(env.DB, id, "pending", "failed", 10)).toBe(false);
+    expect(await getTaskRow(env.DB, id)).toMatchObject({ status: "creating", updatedAt: 0 });
+    expect(await moveTask(env.DB, id, "creating", "failed", 10)).toBe(true);
+    expect(await getTaskRow(env.DB, id)).toMatchObject({ status: "failed", updatedAt: 10 });
   });
   it("listStaleTasks: pending старше 3 минут", async () => {
     const id = await newTask();
@@ -191,8 +205,11 @@ describe("maintenance", () => {
     await setTaskStatus(env.DB, oldPending, "pending", now - 31 * D);
     const freshDone = await newTask("c", 1, 0);
     await setTaskStatus(env.DB, freshDone, "failed", now - D);
+    const oldExpired = await newTask("d", 1, 0);
+    await setTaskStatus(env.DB, oldExpired, "expired", now - 31 * D);
     await pruneOld(env.DB, now);
     expect([await count("processed_updates"), await count("media_groups"), await count("pending_photos"), await count("tasks")]).toEqual([1, 0, 1, 2]);
     expect(await getTaskRow(env.DB, oldDone)).toBeNull();
+    expect(await getTaskRow(env.DB, oldExpired)).toBeNull();
   });
 });

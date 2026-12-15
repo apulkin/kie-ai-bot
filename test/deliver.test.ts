@@ -201,6 +201,38 @@ describe("доставка результата", () => {
     expect(await status(h, id)).toBe("delivered");
   });
 
+  it("поздний результат по задаче в expired всё равно доставляется по уведомлению", async () => {
+    const h = await makeHarness({ ACCESS_MODE: "public" }); await h.onboard();
+    const id = await seedPendingTask(h, { kind: "image", kieTaskId: "x1" });
+    await h.env.DB.prepare("UPDATE tasks SET status = 'expired' WHERE id = ?").bind(id).run();
+    h.kie.tasks.set("x1", { state: "success", resultUrls: ["https://r/late.png"], creditsConsumed: 24 });
+    expect((await callback(h, "tok-x1")).status).toBe(200);
+    await h.flush();
+    expect(h.sent("sendDocument")).toHaveLength(1);
+    expect(await status(h, id)).toBe("delivered");
+  });
+
+  it("expired: уведомление пришло, а Kie ещё не готов → задача остаётся expired", async () => {
+    const h = await makeHarness({ ACCESS_MODE: "public" }); await h.onboard();
+    const id = await seedPendingTask(h, { kind: "image", kieTaskId: "x2" });
+    await h.env.DB.prepare("UPDATE tasks SET status = 'expired' WHERE id = ?").bind(id).run();
+    h.kie.tasks.set("x2", { state: "generating", resultUrls: [] });
+    expect(await deliverTask(h.jobDeps, h.env, id)).toBe("not_ready");
+    expect(await status(h, id)).toBe("expired");
+  });
+
+  it("пока шёл опрос, задачу доставил другой обработчик → ошибка не перезаписывает статус и не пишет в чат", async () => {
+    const h = await makeHarness({ ACCESS_MODE: "public" }); await h.onboard();
+    const id = await seedPendingTask(h, { kind: "image", kieTaskId: "x3" });
+    h.kie.getTask = async () => {
+      await h.env.DB.prepare("UPDATE tasks SET status = 'delivered' WHERE id = ?").bind(id).run();
+      return { state: "fail", resultUrls: [], failMsg: "late" };
+    };
+    expect(await deliverTask(h.jobDeps, h.env, id)).toBe("skipped");
+    expect(await status(h, id)).toBe("delivered");
+    expect(sendCalls(h)).toEqual([]);
+  });
+
   it("неизвестный токен → 200 без действий", async () => {
     const h = await makeHarness({ ACCESS_MODE: "public" }); await h.onboard();
     const r = await callback(h, "nope");
