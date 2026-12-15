@@ -265,9 +265,14 @@ export function syncUserReads(h: Harness, n = 2): void {
   });
 }
 
-/** Метод Telegram API отвечает ошибкой, начиная с nth-го вызова (неудачный вызов в h.calls не попадает). */
-export function failOn(h: Harness, method: string, nth = 1): void {
+/**
+ * Метод Telegram API отвечает ошибкой на вызовах с nth-го (по умолчанию — на всех следующих,
+ * times — сколько раз подряд). Неудачный вызов в h.calls не попадает.
+ */
+export function failOn(h: Harness, method: string, nth = 1, times = Infinity): void {
   let n = 0;
   h.bot.api.config.use(async (prev, m, payload, signal) =>
-    m === method && ++n >= nth ? ({ ok: false, error_code: 400, description: "boom" } as any) : prev(m, payload, signal));
+    m === method && ++n >= nth && n < nth + times
+      ? ({ ok: false, error_code: 400, description: "boom" } as any)
+      : prev(m, payload, signal));
 }

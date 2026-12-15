@@ -1,10 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { runChatJob } from "../src/bot/chat-mode";
 import { getHistory } from "../src/db/chat";
 import { getKieKey, getUser, updateUser } from "../src/db/users";
 import { KieError } from "../src/kie/errors";
 import { MENU, T } from "../src/texts";
-import { makeHarness, type Harness } from "./helpers/harness";
+import { failOn, makeHarness, type Harness } from "./helpers/harness";
 
 const chatCalls = (h: Harness) => h.kie.calls.filter((c) => c.method === "chat");
 const run = (h: Harness, i = 0) => runChatJob(h.jobDeps, h.env, h.queued[i]);
@@ -187,6 +187,74 @@ describe("чат с текстовыми моделями", () => {
     expect(edit.text).toBe(T.errors.no_credits);
     expect(edit.message_id).toBe(h.queued[0].thinkingMessageId);
     expect(await getHistory(h.env.DB, 1)).toEqual([]);
+  });
+
+  it("оплаченный ответ: сначала ответ, потом удаление «Думаю…»", async () => {
+    const h = await makeHarness({ ACCESS_MODE: "public" });
+    await h.onboard();
+    await h.text("привет");
+    h.kie.chatReply = { text: "Вот ответ", credits: 2 };
+    await run(h);
+    const iReply = h.calls.findIndex((c) => c.method === "sendMessage" && c.payload.text?.startsWith("Вот ответ"));
+    const iDelete = h.calls.findIndex((c) => c.method === "deleteMessage");
+    expect(iReply).toBeGreaterThan(-1);
+    expect(iDelete).toBeGreaterThan(iReply);
+    expect(h.calls[iDelete].payload.message_id).toBe(h.queued[0].thinkingMessageId);
+  });
+
+  it("сбой записи истории после оплаченного ответа → ответ всё равно доставлен", async () => {
+    const h = await makeHarness({ ACCESS_MODE: "public" });
+    await h.onboard();
+    await h.text("привет");
+    h.kie.chatReply = { text: "Вот ответ" };
+    await h.env.DB.prepare(
+      "CREATE TRIGGER block_chat BEFORE INSERT ON chat_messages BEGIN SELECT RAISE(ABORT, 'boom'); END",
+    ).run();
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await run(h);
+    } finally {
+      await h.env.DB.prepare("DROP TRIGGER block_chat").run();
+      log.mockRestore();
+    }
+    expect(h.sent().some((c) => c.payload.text === "Вот ответ")).toBe(true);
+    expect(h.sent("deleteMessage")).toHaveLength(1);
+  });
+
+  it("первая отправка ответа не удалась → ответ правкой «Думаю…», её не удаляем", async () => {
+    const h = await makeHarness({ ACCESS_MODE: "public" });
+    await h.onboard();
+    await h.text("привет");
+    h.kie.chatReply = { text: "Вот ответ" };
+    failOn(h, "sendMessage");
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await run(h);
+    } finally {
+      log.mockRestore();
+    }
+    const edit = h.sent("editMessageText").at(-1)!.payload;
+    expect(edit).toMatchObject({ message_id: h.queued[0].thinkingMessageId, text: "Вот ответ" });
+    expect(edit.parse_mode).toBeUndefined();
+    expect(h.sent("deleteMessage")).toHaveLength(0);
+    expect((await getHistory(h.env.DB, 1)).at(-1)).toEqual({ role: "assistant", content: "Вот ответ" });
+  });
+
+  it("одна часть длинного ответа не ушла → остальные части всё равно отправлены", async () => {
+    const h = await makeHarness({ ACCESS_MODE: "public" });
+    await h.onboard();
+    await h.text("напиши много");
+    h.kie.chatReply = { text: "а".repeat(9000) };
+    const before = h.sent().length;
+    failOn(h, "sendMessage", 2, 1);
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await run(h);
+    } finally {
+      log.mockRestore();
+    }
+    expect(h.sent().slice(before)).toHaveLength(2);
+    expect(h.sent("deleteMessage")).toHaveLength(1);
   });
 
   it("очередь переполнена → обработка через waitUntil", async () => {

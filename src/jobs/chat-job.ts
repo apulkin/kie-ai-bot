@@ -80,12 +80,29 @@ export async function runChatJob(deps: JobDeps, env: Env, job: ChatJob): Promise
   }
 
   if (!reply.text.trim()) return failWith(deps, job, T.errors.other);
-  const now = deps.now();
-  await addChatMessage(env.DB, job.telegramId, "user", job.photo ? `[фото] ${job.text}` : job.text, now);
-  await addChatMessage(env.DB, job.telegramId, "assistant", reply.text, now);
-  await pruneHistory(env.DB, job.telegramId, 20);
 
-  await deps.api.deleteMessage(job.chatId, job.thinkingMessageId).catch(() => {});
+  // ответ оплачен: сначала доставляем его, потом убираем «Думаю…», историю пишем последней
   const suffix = typeof reply.credits === "number" ? `\n\n— списано ${formatCredits(reply.credits)} кр.` : "";
-  for (const chunk of splitMessage(reply.text + suffix)) await deps.api.sendMessage(job.chatId, chunk);
+  let thinkingReplaced = false;
+  for (const [i, chunk] of splitMessage(reply.text + suffix).entries()) {
+    try {
+      await deps.api.sendMessage(job.chatId, chunk);
+    } catch (e) {
+      // первая часть не ушла — кладём её на место «Думаю…»
+      if (i === 0) {
+        thinkingReplaced = await deps.api.editMessageText(job.chatId, job.thinkingMessageId, chunk).then(() => true, () => false);
+      }
+      if (!thinkingReplaced || i > 0) console.error("chat reply send failed:", e instanceof Error ? e.message : "unknown");
+    }
+  }
+  if (!thinkingReplaced) await deps.api.deleteMessage(job.chatId, job.thinkingMessageId).catch(() => {});
+
+  try {
+    const now = deps.now();
+    await addChatMessage(env.DB, job.telegramId, "user", job.photo ? `[фото] ${job.text}` : job.text, now);
+    await addChatMessage(env.DB, job.telegramId, "assistant", reply.text, now);
+    await pruneHistory(env.DB, job.telegramId, 20);
+  } catch (e) {
+    console.error("chat history write failed:", e instanceof Error ? e.message : "unknown");
+  }
 }

@@ -3,7 +3,7 @@ import { deleteUserData } from "../src/db/users";
 import { deliverTask } from "../src/jobs/deliver";
 import { handleKieCallback } from "../src/routes";
 import { T } from "../src/texts";
-import { makeHarness, seedPendingTask, type Harness } from "./helpers/harness";
+import { failOn, makeHarness, seedPendingTask, type Harness } from "./helpers/harness";
 
 const status = (h: Harness, id: number) =>
   h.env.DB.prepare("SELECT status FROM tasks WHERE id = ?").bind(id).first<string>("status");
@@ -115,12 +115,6 @@ describe("доставка результата", () => {
     expect(h.sent("editMessageText").at(-1)!.payload.text).toBe(T.errors.timeout);
     expect(await status(h, b)).toBe("failed");
   });
-
-  const failOn = (h: Harness, method: string, nth = 1) => {
-    let n = 0;
-    h.bot.api.config.use(async (prev, m, payload, signal) =>
-      m === method && ++n >= nth ? ({ ok: false, error_code: 400, description: "boom" } as any) : prev(m, payload, signal));
-  };
 
   it("2 картинки, второй документ не ушёл → delivered, повтор не дублирует, ссылка на недошедший", async () => {
     const h = await makeHarness({ ACCESS_MODE: "public" }); await h.onboard();
