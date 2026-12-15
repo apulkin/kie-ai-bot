@@ -1,0 +1,166 @@
+import { describe, expect, it } from "vitest";
+import { runChatJob } from "../src/bot/chat-mode";
+import { getHistory } from "../src/db/chat";
+import { getUser } from "../src/db/users";
+import { KieError } from "../src/kie/errors";
+import { MENU, T } from "../src/texts";
+import { makeHarness, type Harness } from "./helpers/harness";
+
+const chatCalls = (h: Harness) => h.kie.calls.filter((c) => c.method === "chat");
+const run = (h: Harness, i = 0) => runChatJob(h.jobDeps, h.env, h.queued[i]);
+
+describe("чат с текстовыми моделями", () => {
+  it("текст уходит в очередь, ответ модели приходит с расходом", async () => {
+    const h = await makeHarness({ ACCESS_MODE: "public" });
+    await h.onboard();
+    await h.text("Придумай заголовок для карточки");
+    expect(h.queued).toHaveLength(1);
+    expect(h.sent().at(-1)!.payload.text).toBe(T.thinking);
+    h.kie.chatReply = { text: "Вот заголовок", credits: 3 };
+    await run(h);
+    expect(h.sent().at(-1)!.payload.text).toBe("Вот заголовок\n\n— списано 3 кр.");
+    expect(h.sent().at(-1)!.payload.parse_mode).toBeUndefined();
+    expect(h.sent("deleteMessage")).toHaveLength(1);
+  });
+
+  it("без расхода строки «списано» нет", async () => {
+    const h = await makeHarness({ ACCESS_MODE: "public" });
+    await h.onboard();
+    await h.text("привет");
+    await run(h);
+    expect(h.sent().at(-1)!.payload.text).toBe("ответ");
+  });
+
+  it("история: модель получает предыдущие сообщения, /new очищает", async () => {
+    const h = await makeHarness({ ACCESS_MODE: "public" });
+    await h.onboard();
+    for (const [i, q] of ["один", "два", "три"].entries()) {
+      h.kie.chatReply = { text: `ответ ${q}` };
+      await h.text(q);
+      await run(h, i);
+    }
+    const third = chatCalls(h)[2].args[1];
+    expect(third).toEqual([
+      { role: "user", content: "один" }, { role: "assistant", content: "ответ один" },
+      { role: "user", content: "два" }, { role: "assistant", content: "ответ два" },
+      { role: "user", content: "три" },
+    ]);
+    expect(chatCalls(h)[2].args[2]).toContain("Отвечай на языке пользователя");
+    await h.text("/new");
+    expect(h.sent().at(-1)!.payload.text).toBe(T.newDialog);
+    expect(await getHistory(h.env.DB, 1)).toEqual([]);
+    await h.text("четыре");
+    await run(h, 3);
+    expect(chatCalls(h)[3].args[1]).toEqual([{ role: "user", content: "четыре" }]);
+  });
+
+  it("chat:new очищает историю; chat:m:<key> выбирает модель", async () => {
+    const h = await makeHarness({ ACCESS_MODE: "public" });
+    await h.onboard();
+    await h.text("привет");
+    await run(h);
+    await h.press("chat:new");
+    expect(await getHistory(h.env.DB, 1)).toEqual([]);
+    await h.press("chat:m:opus");
+    expect((await getUser(h.env.DB, 1))!.chatModel).toBe("opus");
+    await h.text("ещё");
+    await run(h, 1);
+    expect(chatCalls(h)[1].args[0].key).toBe("opus");
+  });
+
+  it("кнопка «Чат» показывает модель и избранные", async () => {
+    const h = await makeHarness({ ACCESS_MODE: "public" });
+    await h.onboard();
+    await h.text(MENU.chat);
+    const p = h.sent().at(-1)!.payload;
+    expect(p.text).toBe(T.chatMode("Claude Sonnet 5.5"));
+    const data = p.reply_markup.inline_keyboard.flat().map((b: any) => b.callback_data);
+    expect(data).toContain("chat:m:sonnet");
+    expect(data.at(-1)).toBe("chat:new");
+    expect(h.queued).toHaveLength(0);
+  });
+
+  it("длинный ответ делится на части ≤ 4096", async () => {
+    const h = await makeHarness({ ACCESS_MODE: "public" });
+    await h.onboard();
+    await h.text("напиши много");
+    h.kie.chatReply = { text: "а".repeat(9000) };
+    const before = h.sent().length;
+    await run(h);
+    const parts = h.sent().slice(before);
+    expect(parts).toHaveLength(3);
+    for (const c of parts) expect(c.payload.text.length).toBeLessThanOrEqual(4096);
+  });
+
+  it("текст во время выбора модели уходит в чат", async () => {
+    const h = await makeHarness({ ACCESS_MODE: "public" });
+    await h.onboard();
+    await h.photo({ fileId: "F1" });
+    await h.press("gen:k:image");
+    await h.text("как дела?");
+    expect(h.queued).toHaveLength(1);
+    expect(h.queued[0].text).toBe("как дела?");
+    expect((await getUser(h.env.DB, 1))!.flow).toBeNull();
+  });
+
+  it("команды и текст в ожидании ключа в чат не уходят", async () => {
+    const h = await makeHarness({ ACCESS_MODE: "public" });
+    await h.onboard();
+    await h.text("/help");
+    expect(h.queued).toHaveLength(0);
+  });
+
+  it("«Спросить о фото» с подписью → в чат уходит фото, модель с vision", async () => {
+    const h = await makeHarness({ ACCESS_MODE: "public" });
+    await h.onboard();
+    await h.photo({ fileId: "F9", caption: "что за ткань?" });
+    await h.press("gen:k:ask");
+    expect(h.queued).toHaveLength(1);
+    expect(h.queued[0]).toMatchObject({ text: "что за ткань?", photo: { fileId: "F9", ext: "jpg" } });
+    expect((await getUser(h.env.DB, 1))!.flow).toBeNull();
+    await run(h);
+    expect(h.kie.calls.some((c) => c.method === "uploadFile")).toBe(true);
+    const [model, messages] = chatCalls(h)[0].args;
+    expect(model.vision).toBe(true);
+    expect(messages.at(-1).content).toEqual([
+      { type: "text", text: "что за ткань?" },
+      { type: "image", url: expect.stringMatching(/^https:\/\/kie\.test\/upload\//) },
+    ]);
+    expect(JSON.stringify(h.kie.calls)).not.toContain("api.telegram.org");
+    expect((await getHistory(h.env.DB, 1))[0]).toEqual({ role: "user", content: "[фото] что за ткань?" });
+  });
+
+  it("«Спросить о фото» без подписи → вопрос текстом → в чат с фото", async () => {
+    const h = await makeHarness({ ACCESS_MODE: "public" });
+    await h.onboard();
+    await h.photo({ fileId: "F7" });
+    await h.press("gen:k:ask");
+    expect(h.sent().at(-1)!.payload.text).toBe(T.askQuestion);
+    expect(h.queued).toHaveLength(0);
+    await h.text("что на фото?");
+    expect(h.queued[0]).toMatchObject({ text: "что на фото?", photo: { fileId: "F7" } });
+    expect((await getUser(h.env.DB, 1))!.flow).toBeNull();
+  });
+
+  it("ошибка модели → понятный текст, без повтора", async () => {
+    const h = await makeHarness({ ACCESS_MODE: "public" });
+    await h.onboard();
+    await h.text("привет");
+    h.kie.nextError = new KieError(402, "no credits");
+    await run(h);
+    expect(chatCalls(h)).toHaveLength(1);
+    const edit = h.sent("editMessageText").at(-1)!.payload;
+    expect(edit.text).toBe(T.errors.no_credits);
+    expect(edit.message_id).toBe(h.queued[0].thinkingMessageId);
+    expect(await getHistory(h.env.DB, 1)).toEqual([]);
+  });
+
+  it("очередь переполнена → обработка через waitUntil", async () => {
+    const h = await makeHarness({ ACCESS_MODE: "public" }, { enqueueFails: true });
+    await h.onboard();
+    await h.text("привет");
+    expect(h.queued).toHaveLength(0);
+    await h.flush();
+    expect(h.sent().at(-1)!.payload.text).toBe("ответ");
+  });
+});

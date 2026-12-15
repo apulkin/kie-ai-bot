@@ -7,6 +7,7 @@ import { updateUser } from "../db/users";
 import { startGeneration } from "../jobs/start-generation";
 import { MENU, T } from "../texts";
 import type { Flow, GenParams, Kind, PhotoRef } from "../types";
+import { askAboutPhoto } from "./chat-mode";
 import type { MyContext } from "./context";
 import { aspectsKeyboard, durationsKeyboard, modelsKeyboard, whatToDoKeyboard } from "./keyboards";
 import { requireReady } from "./onboarding";
@@ -121,6 +122,12 @@ export function registerGeneration(bot: Bot<MyContext>): void {
   bot.callbackQuery("gen:k:ask", async (ctx) => {
     await ctx.answerCallbackQuery();
     if (!(await requireReady(ctx))) return;
+    const photos = await getPendingPhotos(ctx.env.DB, ctx.user.telegramId);
+    const captioned = photos.find((p) => p.caption);
+    if (photos.length && captioned) {
+      await askAboutPhoto(ctx, captioned.caption!, { fileId: photos[0].fileId, ext: photos[0].ext });
+      return;
+    }
     await saveFlow(ctx, { step: "await_question", withPhotos: true });
     await ctx.reply(T.askQuestion, HTML);
   });
@@ -192,7 +199,7 @@ export function registerGeneration(bot: Bot<MyContext>): void {
       await advance(ctx, { ...flow, prompt: text });
       return;
     }
-    if (flow.step === "await_question") return next();   // вопрос о фото — Task 11
+    if (flow.step === "await_question") return next();   // вопрос о фото обрабатывает чат
     await saveFlow(ctx, null);
     ctx.user.flow = null;
     return next();

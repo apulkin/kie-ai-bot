@@ -1,0 +1,82 @@
+import type { JobDeps } from "../bot/context";
+import { byKey, modelsOf, type ChatModel } from "../catalog/models";
+import { addChatMessage, getHistory, pruneHistory } from "../db/chat";
+import { getKieKey, getUser } from "../db/users";
+import type { Env } from "../env";
+import { formatCredits, splitMessage } from "../format";
+import type { ChatMsg } from "../kie/client";
+import { classifyKieError, KieError } from "../kie/errors";
+import { T } from "../texts";
+import type { PhotoRef, UserRow } from "../types";
+
+const HTML = { parse_mode: "HTML" as const };
+
+export interface ChatJob {
+  type: "chat"; telegramId: number; chatId: number; text: string; photo?: PhotoRef; thinkingMessageId: number;
+}
+
+export const CHAT_SYSTEM_PROMPT = "Отвечай на языке пользователя. Пиши простым текстом без Markdown-таблиц.";
+
+const textModels = (): ChatModel[] => modelsOf("text") as ChatModel[];
+const asChat = (key: string | null | undefined): ChatModel | undefined => {
+  const m = key ? byKey(key) : undefined;
+  return m?.category === "text" ? m : undefined;
+};
+
+/** Текущая текстовая модель: выбранная → первая избранная → sonnet. */
+export function currentChatModel(user: Pick<UserRow, "chatModel" | "favorites">): ChatModel {
+  return asChat(user.chatModel)
+    ?? textModels().find((m) => user.favorites.includes(m.key))
+    ?? asChat("sonnet")!;
+}
+
+/** Для вопроса по фото: текущая модель с vision → первая vision из избранных → gemini4. */
+export function modelForPhoto(user: Pick<UserRow, "chatModel" | "favorites">): ChatModel {
+  const current = currentChatModel(user);
+  if (current.vision) return current;
+  return textModels().find((m) => m.vision && user.favorites.includes(m.key)) ?? asChat("gemini4")!;
+}
+
+async function failWith(deps: JobDeps, job: ChatJob, text: string): Promise<void> {
+  try {
+    await deps.api.editMessageText(job.chatId, job.thinkingMessageId, text, HTML);
+  } catch {
+    await deps.api.sendMessage(job.chatId, text, HTML).catch(() => {});
+  }
+}
+
+/** Один платный вызов текстовой модели без повторов; ответ уходит простым текстом. */
+export async function runChatJob(deps: JobDeps, env: Env, job: ChatJob): Promise<void> {
+  const user = await getUser(env.DB, job.telegramId);
+  const apiKey = user ? await getKieKey(env.DB, job.telegramId, env.ENCRYPTION_KEY) : null;
+  if (!user || !apiKey) return failWith(deps, job, T.errors.bad_key);
+
+  let reply: { text: string; credits?: number };
+  try {
+    const kie = deps.kie(apiKey);
+    const model = job.photo ? modelForPhoto(user) : currentChatModel(user);
+    const history: ChatMsg[] = await getHistory(env.DB, job.telegramId, 20);
+    let content: ChatMsg["content"] = job.text;
+    if (job.photo) {
+      const file = await deps.api.getFile(job.photo.fileId);
+      const res = await deps.fetchFn(`https://api.telegram.org/file/bot${env.BOT_TOKEN}/${file.file_path}`);
+      if (!res.ok) throw new Error(`telegram file download failed: ${res.status}`);
+      const url = await kie.uploadFile(await res.blob(), `photo.${job.photo.ext}`);
+      content = [{ type: "text", text: job.text }, { type: "image", url }];
+    }
+    reply = await kie.chat(model, [...history, { role: "user", content }], CHAT_SYSTEM_PROMPT);
+  } catch (e) {
+    if (!(e instanceof KieError)) console.error("chat failed:", e instanceof Error ? e.message : "unknown");
+    return failWith(deps, job, T.errors[classifyKieError(e)]);
+  }
+
+  if (!reply.text.trim()) return failWith(deps, job, T.errors.other);
+  const now = deps.now();
+  await addChatMessage(env.DB, job.telegramId, "user", job.photo ? `[фото] ${job.text}` : job.text, now);
+  await addChatMessage(env.DB, job.telegramId, "assistant", reply.text, now);
+  await pruneHistory(env.DB, job.telegramId, 20);
+
+  await deps.api.deleteMessage(job.chatId, job.thinkingMessageId).catch(() => {});
+  const suffix = typeof reply.credits === "number" ? `\n\n— списано ${formatCredits(reply.credits)} кр.` : "";
+  for (const chunk of splitMessage(reply.text + suffix)) await deps.api.sendMessage(job.chatId, chunk);
+}

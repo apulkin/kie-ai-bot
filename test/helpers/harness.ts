@@ -11,6 +11,7 @@ import type { KieClient, KieTask } from "../../src/kie/client";
 import { KieError } from "../../src/kie/errors";
 import { insertTask, setTaskCreated } from "../../src/db/tasks";
 import { handleTelegram } from "../../src/routes";
+import type { ChatJob } from "../../src/jobs/chat-job";
 import type { Kind } from "../../src/types";
 
 export const BOT_INFO: BotInfo = {
@@ -70,7 +71,7 @@ export interface Harness {
   headLength: number | undefined;
   calls: { method: string; payload: any }[];
   kie: FakeKie;
-  queued: unknown[];
+  queued: ChatJob[];
   handledCount: number;
   post(update: Update): Promise<Response>;
   text(t: string, o?: { userId?: number }): Promise<void>;
@@ -102,7 +103,7 @@ export function photoUpdate(o: { updateId: number; userId?: number; fileId?: str
   } as Update;
 }
 
-export async function makeHarness(overrides: Partial<Env> = {}): Promise<Harness> {
+export async function makeHarness(overrides: Partial<Env> = {}, opts: { enqueueFails?: boolean } = {}): Promise<Harness> {
   const env = {
     ...testEnv,
     ACCESS_MODE: "public", ALLOWED_USER_IDS: "", CLOSED: "false", GITHUB_URL: "https://github.com/test/bot",
@@ -111,7 +112,7 @@ export async function makeHarness(overrides: Partial<Env> = {}): Promise<Harness
   await env.DB.batch(TABLES.map((t) => env.DB.prepare(`DELETE FROM ${t}`)));
 
   const kie = new FakeKie();
-  const queued: unknown[] = [];
+  const queued: ChatJob[] = [];
   const pending: Promise<unknown>[] = [];
   const calls: { method: string; payload: any }[] = [];
   const deps: Deps = {
@@ -124,7 +125,10 @@ export async function makeHarness(overrides: Partial<Env> = {}): Promise<Harness
     }) as typeof fetch,
     now: () => Date.now(),
     workerUrl: "https://bot.test",
-    enqueueChat: async (job) => { queued.push(job); },
+    enqueueChat: async (job) => {
+      if (opts.enqueueFails) throw new Error("queue limit");
+      queued.push(job);
+    },
     waitUntil: (p) => { pending.push(p.catch(() => {})); },
   };
 

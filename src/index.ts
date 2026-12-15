@@ -1,7 +1,8 @@
 import { Api } from "grammy";
 import { createBot } from "./bot/create-bot";
-import type { BotInfo, Deps } from "./bot/context";
+import type { BotInfo, Deps, JobDeps } from "./bot/context";
 import type { Env } from "./env";
+import { runChatJob, type ChatJob } from "./jobs/chat-job";
 import { createKieClient } from "./kie/client";
 import { handleKieCallback, handleSetup, handleTelegram } from "./routes";
 
@@ -15,7 +16,7 @@ export default {
       fetchFn: fetch,
       now: () => Date.now(),
       workerUrl,
-      enqueueChat: async (job) => { await env.JOBS.send(job); },
+      enqueueChat: async (job) => { await env.JOBS.send(job); },   // отказ очереди обрабатывает sendToChat
       waitUntil: (p) => ctx.waitUntil(p),
     });
     if (request.method === "GET" && url.pathname === "/") return new Response("ok");
@@ -35,6 +36,25 @@ export default {
     }
     return new Response("not found", { status: 404 });
   },
-  async queue(_batch: MessageBatch<unknown>, _env: Env): Promise<void> {},
+  async queue(batch: MessageBatch<ChatJob>, env: Env): Promise<void> {
+    const api = new Api(env.BOT_TOKEN);
+    const deps: JobDeps = {
+      kie: (apiKey) => createKieClient(apiKey),
+      fetchFn: fetch,
+      now: () => Date.now(),
+      workerUrl: "",
+      enqueueChat: async () => {},
+      waitUntil: (p) => { p.catch(() => {}); },
+      api,
+    };
+    for (const msg of batch.messages) {
+      try {
+        await runChatJob(deps, env, msg.body);
+      } catch (e) {
+        console.error("chat job failed:", e instanceof Error ? e.message : "unknown");
+      }
+      msg.ack();   // платный вызов не повторяем ни при каком исходе
+    }
+  },
   async scheduled(_controller: ScheduledController, _env: Env): Promise<void> {},
-} satisfies ExportedHandler<Env>;
+} satisfies ExportedHandler<Env, ChatJob>;

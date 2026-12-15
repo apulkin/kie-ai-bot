@@ -1,6 +1,7 @@
+import type { ChatJob } from "./jobs/chat-job";
 export interface Env {
   DB: D1Database;
-  JOBS: Queue<unknown>;           // Task 11 сузит до Queue<ChatJob>
+  JOBS: Queue<ChatJob>;
   BOT_TOKEN: string;
   ENCRYPTION_KEY: string;         // base64 от 32 байт
   WEBHOOK_SECRET: string;

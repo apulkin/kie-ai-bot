@@ -144,7 +144,7 @@ describe("генерация", () => {
     expect(buttons(h.sent().at(-1)!.payload)).toEqual(expect.arrayContaining(["gen:m:veo31", "gen:m:kling"]));
   });
 
-  it("«Спросить о фото» ждёт вопрос и не сбрасывает сценарий текстом", async () => {
+  it("«Спросить о фото» ждёт вопрос; текст-вопрос уходит в чат и закрывает сценарий", async () => {
     const h = await makeHarness({ ACCESS_MODE: "public" });
     await h.onboard();
     await h.photo();
@@ -152,7 +152,8 @@ describe("генерация", () => {
     expect(h.sent().at(-1)!.payload.text).toBe(T.askQuestion);
     expect((await getUser(h.env.DB, 1))!.flow).toEqual({ step: "await_question", withPhotos: true });
     await h.text("что это?");
-    expect((await getUser(h.env.DB, 1))!.flow!.step).toBe("await_question");
+    expect(h.queued).toHaveLength(1);
+    expect((await getUser(h.env.DB, 1))!.flow).toBeNull();
   });
 
   it("недостаточно кредитов при создании → понятный текст, задача failed, повторов нет", async () => {
