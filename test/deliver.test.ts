@@ -1,0 +1,127 @@
+import { describe, expect, it } from "vitest";
+import { deleteUserData } from "../src/db/users";
+import { deliverTask } from "../src/jobs/deliver";
+import { handleKieCallback } from "../src/routes";
+import { T } from "../src/texts";
+import { makeHarness, seedPendingTask, type Harness } from "./helpers/harness";
+
+const status = (h: Harness, id: number) =>
+  h.env.DB.prepare("SELECT status FROM tasks WHERE id = ?").bind(id).first<string>("status");
+const callback = (h: Harness, t: string) =>
+  handleKieCallback(new Request(`https://bot.test/kie/callback?t=${t}`, { method: "POST", body: "{}" }), h.env, h.jobDeps);
+const SEND = ["sendPhoto", "sendDocument", "sendVideo", "sendMessage", "editMessageText", "deleteMessage"];
+const sendCalls = (h: Harness) => h.calls.filter((c) => SEND.includes(c.method));
+
+describe("доставка результата", () => {
+  it("успех: превью, файл-оригинал, расход и кнопки", async () => {
+    const h = await makeHarness({ ACCESS_MODE: "public" }); await h.onboard();
+    const id = await seedPendingTask(h, { kind: "image", kieTaskId: "k1" });
+    h.kie.tasks.set("k1", { state: "success", resultUrls: ["https://r/1.png"], creditsConsumed: 24 }); h.kie.credits = 1380;
+    expect(await deliverTask(h.jobDeps, h.env, id)).toBe("delivered");
+    expect(h.sent("sendPhoto").length).toBe(1);
+    expect(h.sent("sendDocument").length).toBe(1);
+    expect(h.sent("sendDocument")[0].payload.document.filename).toBe("result-1.png");
+    expect(h.sent("deleteMessage")[0].payload.message_id).toBe(777);
+    const last = h.sent().at(-1)!.payload;
+    expect(last.text).toBe(T.spent(24, 1380));
+    expect(last.reply_markup.inline_keyboard[0].map((b: any) => b.callback_data)).toEqual([`res:again:${id}`, `res:edit:${id}`]);
+    expect(await status(h, id)).toBe("delivered");
+  });
+
+  it("двойное уведомление → результат отправлен один раз", async () => {
+    const h = await makeHarness({ ACCESS_MODE: "public" }); await h.onboard();
+    const id = await seedPendingTask(h, { kind: "image", kieTaskId: "k2" });
+    h.kie.tasks.set("k2", { state: "success", resultUrls: ["https://r/1.png"], creditsConsumed: 5 });
+    const rs = await Promise.all([callback(h, "tok-k2"), callback(h, "tok-k2")]);
+    await h.flush();
+    expect(rs.map((r) => r.status)).toEqual([200, 200]);
+    expect(h.sent("sendDocument").length).toBe(1);
+    expect(await status(h, id)).toBe("delivered");
+  });
+
+  it("пользователь удалил данные во время генерации", async () => {
+    const h = await makeHarness({ ACCESS_MODE: "public" }); await h.onboard();
+    const id = await seedPendingTask(h, { kind: "image", kieTaskId: "k3" });
+    h.kie.tasks.set("k3", { state: "success", resultUrls: ["https://r/1.png"] });
+    await h.env.DB.prepare("DELETE FROM users WHERE telegram_id = 1").run();   // задача осталась, пользователя нет
+    expect(await deliverTask(h.jobDeps, h.env, id)).toBe("skipped");
+    expect(sendCalls(h)).toEqual([]);
+    expect(h.kie.calls.filter((c) => c.method === "getTask")).toEqual([]);
+    expect(await status(h, id)).toBe("failed");
+  });
+
+  it("ошибка генерации → причина, «не списываются», кнопка повтора", async () => {
+    const h = await makeHarness({ ACCESS_MODE: "public" }); await h.onboard();
+    const id = await seedPendingTask(h, { kind: "image", kieTaskId: "k4" });
+    h.kie.tasks.set("k4", { state: "fail", resultUrls: [], failMsg: "NSFW" });
+    expect(await deliverTask(h.jobDeps, h.env, id)).toBe("failed");
+    const e = h.sent("editMessageText")[0].payload;
+    expect(e.message_id).toBe(777);
+    expect(e.text).toContain("NSFW");
+    expect(e.text).toContain("не списываются");
+    expect(e.reply_markup.inline_keyboard[0][0].callback_data).toBe(`res:again:${id}`);
+    expect(await status(h, id)).toBe("failed");
+  });
+
+  it("ошибка генерации, сообщение удалено → новое сообщение", async () => {
+    const h = await makeHarness({ ACCESS_MODE: "public" }); await h.onboard();
+    const id = await seedPendingTask(h, { kind: "image", kieTaskId: "k4b" });
+    h.kie.tasks.set("k4b", { state: "fail", resultUrls: [], failMsg: "bad" });
+    h.bot.api.config.use(async (prev, method, payload, signal) =>
+      method === "editMessageText" ? ({ ok: false, error_code: 400, description: "message to edit not found" } as any) : prev(method, payload, signal));
+    expect(await deliverTask(h.jobDeps, h.env, id)).toBe("failed");
+    expect(h.sent().at(-1)!.payload.text).toBe(T.failed("bad"));
+  });
+
+  it("видео больше 50 МБ → ссылка вместо файла", async () => {
+    const h = await makeHarness({ ACCESS_MODE: "public" }); await h.onboard();
+    const id = await seedPendingTask(h, { kind: "video", kieTaskId: "k5" });
+    h.kie.tasks.set("k5", { state: "success", resultUrls: ["https://r/v.mp4"], creditsConsumed: 100 });
+    h.headLength = 60 * 1024 * 1024;
+    expect(await deliverTask(h.jobDeps, h.env, id)).toBe("delivered");
+    expect(h.sent("sendVideo").length).toBe(0);
+    const t = h.sent().map((c) => c.payload.text).find((x) => x?.includes("https://r/v.mp4"));
+    expect(t).toContain("14 дней");
+  });
+
+  it("видео до 50 МБ (и без Content-Length) → sendVideo", async () => {
+    const h = await makeHarness({ ACCESS_MODE: "public" }); await h.onboard();
+    const id = await seedPendingTask(h, { kind: "video", kieTaskId: "k6" });
+    h.kie.tasks.set("k6", { state: "success", resultUrls: ["https://r/v.mp4"] });
+    h.headLength = undefined;
+    expect(await deliverTask(h.jobDeps, h.env, id)).toBe("delivered");
+    expect(h.sent("sendVideo").length).toBe(1);
+  });
+
+  it("ещё не готово → not_ready, статус pending", async () => {
+    const h = await makeHarness({ ACCESS_MODE: "public" }); await h.onboard();
+    const id = await seedPendingTask(h, { kind: "image", kieTaskId: "k7" });
+    h.kie.tasks.set("k7", { state: "generating", resultUrls: [] });
+    expect(await deliverTask(h.jobDeps, h.env, id)).toBe("not_ready");
+    expect(await status(h, id)).toBe("pending");
+    expect(sendCalls(h)).toEqual([]);
+  });
+
+  it("ошибка Kie: 408 → таймаут, иное → снова pending", async () => {
+    const { KieError } = await import("../src/kie/errors");
+    const h = await makeHarness({ ACCESS_MODE: "public" }); await h.onboard();
+    const a = await seedPendingTask(h, { kind: "image", kieTaskId: "k8" });
+    h.kie.nextError = new KieError(500, "boom");
+    expect(await deliverTask(h.jobDeps, h.env, a)).toBe("not_ready");
+    expect(await status(h, a)).toBe("pending");
+    const b = await seedPendingTask(h, { kind: "image", kieTaskId: "k9" });
+    h.kie.nextError = new KieError(408, "t");
+    expect(await deliverTask(h.jobDeps, h.env, b)).toBe("failed");
+    expect(h.sent("editMessageText").at(-1)!.payload.text).toBe(T.errors.timeout);
+    expect(await status(h, b)).toBe("failed");
+  });
+
+  it("неизвестный токен → 200 без действий", async () => {
+    const h = await makeHarness({ ACCESS_MODE: "public" }); await h.onboard();
+    const r = await callback(h, "nope");
+    await h.flush();
+    expect(r.status).toBe(200);
+    expect(h.kie.calls).toEqual([]);
+    expect(sendCalls(h)).toEqual([]);
+  });
+});

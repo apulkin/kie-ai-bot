@@ -1,8 +1,10 @@
 import type { Api, Bot } from "grammy";
 import type { Update } from "grammy/types";
-import type { MyContext } from "./bot/context";
+import type { JobDeps, MyContext } from "./bot/context";
 import { markUpdateProcessed } from "./db/updates";
+import { getTaskByToken } from "./db/tasks";
 import type { Env } from "./env";
+import { deliverTask } from "./jobs/deliver";
 import { T } from "./texts";
 
 function secretOk(given: string | null, env: Env): boolean {
@@ -40,4 +42,18 @@ export async function handleSetup(req: Request, env: Env, api: Api): Promise<Res
   await api.setMyDescription(T.botDescription);
   await api.setMyShortDescription(T.botShortDescription);
   return Response.json(await api.getWebhookInfo());
+}
+
+/** Уведомление Kie: тело не читаем, результат всегда перепроверяется через getTask с ключом пользователя. */
+export async function handleKieCallback(req: Request, env: Env, deps: JobDeps): Promise<Response> {
+  const token = new URL(req.url).searchParams.get("t");
+  if (token) {
+    const task = await getTaskByToken(env.DB, token);
+    if (task && task.status === "pending") {
+      deps.waitUntil(deliverTask(deps, env, task.id).catch((e) => {
+        console.error("deliver failed:", e instanceof Error ? e.message : "unknown");
+      }));
+    }
+  }
+  return new Response("ok");
 }

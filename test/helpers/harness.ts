@@ -1,7 +1,7 @@
 import { env as testEnv } from "cloudflare:test";
 import type { Bot } from "grammy";
 import type { Update } from "grammy/types";
-import type { BotInfo, Deps, MyContext } from "../../src/bot/context";
+import type { BotInfo, Deps, JobDeps, MyContext } from "../../src/bot/context";
 import { createBot } from "../../src/bot/create-bot";
 import { MODELS } from "../../src/catalog/models";
 import { setKieKey, touchUser, updateUser } from "../../src/db/users";
@@ -9,7 +9,9 @@ import type { Env } from "../../src/env";
 import type { ChatModel } from "../../src/catalog/models";
 import type { KieClient, KieTask } from "../../src/kie/client";
 import { KieError } from "../../src/kie/errors";
+import { insertTask, setTaskCreated } from "../../src/db/tasks";
 import { handleTelegram } from "../../src/routes";
+import type { Kind } from "../../src/types";
 
 export const BOT_INFO: BotInfo = {
   id: 999, is_bot: true, first_name: "Test", username: "test_bot",
@@ -63,6 +65,9 @@ export interface Harness {
   bot: Bot<MyContext>;
   env: Env;
   deps: Deps;
+  jobDeps: JobDeps;
+  /** Content-Length ответа на HEAD (undefined — без заголовка) */
+  headLength: number | undefined;
   calls: { method: string; payload: any }[];
   kie: FakeKie;
   queued: unknown[];
@@ -111,7 +116,12 @@ export async function makeHarness(overrides: Partial<Env> = {}): Promise<Harness
   const calls: { method: string; payload: any }[] = [];
   const deps: Deps = {
     kie: () => kie,
-    fetchFn: (async () => new Response(new Blob(["file"], { type: "application/octet-stream" }))) as typeof fetch,
+    fetchFn: (async (_url: unknown, init?: RequestInit) => {
+      if (init?.method === "HEAD") {
+        return new Response(null, { headers: h.headLength === undefined ? {} : { "content-length": String(h.headLength) } });
+      }
+      return new Response(new Blob(["file"], { type: "application/octet-stream" }));
+    }) as typeof fetch,
     now: () => Date.now(),
     workerUrl: "https://bot.test",
     enqueueChat: async (job) => { queued.push(job); },
@@ -132,7 +142,7 @@ export async function makeHarness(overrides: Partial<Env> = {}): Promise<Harness
   });
 
   const h: Harness = {
-    bot, env, deps, calls, kie, queued, handledCount: 0,
+    bot, env, deps, jobDeps: { ...deps, api: bot.api }, headLength: undefined, calls, kie, queued, handledCount: 0,
     async post(update) {
       return handleTelegram(
         new Request("https://bot.test/tg", {
@@ -196,4 +206,20 @@ export async function makeHarness(overrides: Partial<Env> = {}): Promise<Harness
     return handle(update, ...rest);
   };
   return h;
+}
+
+/** Вставляет задачу в `pending` с id сообщения «Генерирую…»; возвращает id строки. */
+export async function seedPendingTask(
+  h: Harness,
+  o: { kind: Kind; kieTaskId: string; modelKey?: string; userId?: number },
+): Promise<number> {
+  const userId = o.userId ?? 1;
+  const modelKey = o.modelKey ?? (o.kind === "image" ? "nbpro" : "veo31");
+  const id = await insertTask(h.env.DB, {
+    telegramId: userId, chatId: userId, kind: o.kind, modelKey,
+    params: { kind: o.kind, modelKey, prompt: "p", aspect: "1:1", photos: [] },
+    callbackToken: `tok-${o.kieTaskId}`, now: Date.now(),
+  });
+  await setTaskCreated(h.env.DB, id, o.kieTaskId, 777, Date.now());
+  return id;
 }
