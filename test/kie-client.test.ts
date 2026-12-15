@@ -4,8 +4,8 @@ import { KieError, classifyKieError } from "../src/kie/errors";
 import type { ChatModel } from "../src/catalog/models";
 import { fakeFetch } from "./helpers/fake-fetch";
 
-const openai: ChatModel = { key: "gem", title: "G", api: "chat-openai", kieModel: "gemini-4-argon", path: "/gemini-4-argon-openai/v1/chat/completions", vision: true };
-const anthropic: ChatModel = { key: "cl", title: "C", api: "chat-anthropic", kieModel: "claude-x", vision: true };
+const openai: ChatModel = { key: "gem", title: "G", description: "", category: "text", recommended: false, api: "chat-openai", kieModel: "gemini-4-argon", path: "/gemini-4-argon-openai/v1/chat/completions", vision: true };
+const anthropic: ChatModel = { key: "cl", title: "C", description: "", category: "text", recommended: false, api: "chat-anthropic", kieModel: "claude-x", vision: true };
 
 describe("kie client", () => {
   it("getCredits", async () => {
