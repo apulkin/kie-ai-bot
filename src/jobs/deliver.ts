@@ -45,11 +45,11 @@ export async function deliverTask(deps: JobDeps, env: Env, taskId: number): Prom
   try {
     result = await kie.getTask(task.kieTaskId, model?.statusPath);
   } catch (e) {
-    if (e instanceof KieError && classifyKieError(e) === "timeout") {
-      return fail(deps, env, task, T.errors.timeout);
-    }
+    // в лог — только код Kie и модель
+    if (e instanceof KieError) console.error(`getTask failed: kie code ${e.code}, model ${task.modelKey}`);
+    else console.error("getTask failed:", e instanceof Error ? e.message : "unknown");
+    if (classifyKieError(e) === "timeout") return fail(deps, env, task, T.errors.timeout);
     // проверка бесплатна: вернём в очередь, догонит расписание
-    if (!(e instanceof KieError)) console.error("getTask failed:", e instanceof Error ? e.message : "unknown");
     return requeue();
   }
 

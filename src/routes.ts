@@ -18,10 +18,17 @@ export async function handleTelegram(
   now: number,
 ): Promise<Response> {
   if (!secretOk(req.headers.get("X-Telegram-Bot-Api-Secret-Token"), env)) return new Response("unauthorized", { status: 401 });
+  // бот (getMe) — до отметки update: если не удалось, ничего не сделано и Telegram пришлёт update снова
+  let bot: Bot<MyContext>;
+  try {
+    bot = await getBot();
+  } catch (e) {
+    console.error("bot init failed:", e instanceof Error ? e.message : "unknown");
+    return new Response("bot init failed", { status: 503 });
+  }
   try {
     const update = (await req.json()) as Update;
     if (!(await markUpdateProcessed(env.DB, update.update_id, now))) return new Response("ok");
-    const bot = await getBot();
     await bot.handleUpdate(update);
   } catch (e) {
     console.error("update failed:", e instanceof Error ? e.message : "unknown");

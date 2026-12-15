@@ -4,7 +4,7 @@ import { sweep } from "../src/jobs/sweeper";
 import { T } from "../src/texts";
 import { insertTask } from "../src/db/tasks";
 import { touchUser } from "../src/db/users";
-import { makeHarness, seedPendingTask, type Harness } from "./helpers/harness";
+import { makeHarness, muteErrors, seedPendingTask, type Harness } from "./helpers/harness";
 
 const MIN = 60_000;
 const DAY = 86_400_000;
@@ -123,6 +123,7 @@ describe("sweeper", () => {
 
   it("сбой одной задачи не останавливает обход", async () => {
     const h = await makeHarness(); await h.onboard();
+    muteErrors();
     const now = Date.now();
     const a = await seedPendingTask(h, { kind: "image", kieTaskId: "s6a" });
     const b = await seedPendingTask(h, { kind: "image", kieTaskId: "s6b" });

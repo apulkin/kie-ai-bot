@@ -71,6 +71,11 @@ async function startFromFlow(ctx: MyContext, flow: Flow, model: MediaModel): Pro
   };
   // снятие сценария — замок: запускает только тот update, который снял именно прочитанный flow
   if (!(await takeFlow(ctx.env.DB, id, ctx.user.flowRaw))) return;
+  if (flow.withPhotos && photos.length === 0) {
+    // фото успели удалить (ночная очистка): без них модель сделала бы картинку не с этим товаром
+    await ctx.reply(T.photoAgain, HTML);
+    return;
+  }
   await clearPendingPhotos(ctx.env.DB, id);
   await startGeneration({ ...ctx.deps, api: ctx.api }, ctx.env, { telegramId: id, chatId: ctx.chat!.id }, params);
 }

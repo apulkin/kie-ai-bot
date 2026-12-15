@@ -49,13 +49,16 @@ export async function startGeneration(
     );
   } catch (e) {
     const kind = classifyKieError(e);
-    if (!(e instanceof KieError)) console.error("generation failed:", e instanceof Error ? e.message : "unknown");
+    // в лог — только код Kie и модель: без ключа, описания и ссылок на файлы
+    if (e instanceof KieError) console.error(`generation failed: kie code ${e.code}, model ${model.key}`);
+    else console.error("generation failed:", e instanceof Error ? e.message : "unknown");
     await setTaskStatus(env.DB, id, "failed", deps.now());
     let replyMarkup;
     if (kind === "model_gone") {
       replyMarkup = await offerOtherModels(env, who.telegramId, model, params);
     }
-    await deps.api.editMessageText(who.chatId, status.message_id, T.errors[kind], {
+    const text = T.kieError(kind, e instanceof KieError ? e.message : undefined);
+    await deps.api.editMessageText(who.chatId, status.message_id, text, {
       ...HTML, ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
     });
     if (needsNewKey(kind)) await askNewKey(env.DB, deps.api, who.telegramId, who.chatId);

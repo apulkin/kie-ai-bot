@@ -23,6 +23,18 @@ export const MENU = {
 
 const CATEGORY_TITLES: Record<string, string> = { image: "Картинки", video: "Видео", text: "Текст" };
 
+const ERRORS = {
+  bad_key: "Ключ не работает. Пришлите новый",
+  no_credits: "Недостаточно кредитов. Пополните баланс на сайте Kie и проверьте его снова.",
+  key_limit: "Достигнут лимит расхода на этом ключе. Увеличьте лимит в настройках ключа на сайте Kie или пришлите другой ключ.",
+  rate_limit: "Слишком много запросов, попробуйте через минуту",
+  model_gone: "Модель больше недоступна в Kie, выберите другую",
+  timeout: "Kie не ответил вовремя. Проверьте результат чуть позже или попробуйте снова.",
+  other: "Что-то пошло не так. Попробуйте ещё раз чуть позже.",
+} satisfies Record<KieErrorKind, string>;
+
+const clip = (s: string, max: number) => (s.length > max ? `${s.slice(0, max - 1)}…` : s);
+
 const link = (url: string, label: string) => (url ? `<a href="${escapeHtml(url).replace(/"/g, "&quot;")}">${label}</a>` : "");
 
 export const T = {
@@ -84,6 +96,7 @@ GPT, Claude, Gemini, Nano Banana, Veo, Kling и другие топовые мо
   askQuestion: "Что спросить о фото?",
   chooseAspect: "Выберите формат",
   chooseDuration: "Выберите длительность (короткая — дешевле)",
+  photoAgain: "Фото товара больше нет у бота — пришлите его ещё раз.",
   tooManyPhotos: (n: number) => `Эта модель принимает не больше ${n} фото — беру первые ${n}.`,
   unsupportedFile: "Этот файл не подходит. Пришлите фото (JPG, PNG или WebP).",
   fileTooBig: "Файл слишком большой. Пришлите фото поменьше.",
@@ -99,15 +112,10 @@ GPT, Claude, Gemini, Nano Banana, Veo, Kling и другие топовые мо
   resultLate: "Kie пока не прислал результат. Если он придёт, бот пришлёт его сюда.",
   noResultFile: "Kie сообщил, что генерация готова, но не прислал файл. Проверьте результат в личном кабинете Kie.",
 
-  errors: {
-    bad_key: "Ключ не работает. Пришлите новый",
-    no_credits: "Недостаточно кредитов. Пополните баланс на сайте Kie и проверьте его снова.",
-    key_limit: "Достигнут лимит расхода на этом ключе. Увеличьте лимит в настройках ключа на сайте Kie или пришлите другой ключ.",
-    rate_limit: "Слишком много запросов, попробуйте через минуту",
-    model_gone: "Модель больше недоступна в Kie, выберите другую",
-    timeout: "Kie не ответил вовремя. Проверьте результат чуть позже или попробуйте снова.",
-    other: "Что-то пошло не так. Попробуйте ещё раз чуть позже.",
-  } satisfies Record<KieErrorKind, string>,
+  errors: ERRORS,
+  /** Текст ошибки Kie; к «other» добавляется ответ Kie (экранирован, до 200 символов) — по нему видно, что чинить. */
+  kieError: (kind: KieErrorKind, kieMsg?: string): string =>
+    kind === "other" && kieMsg?.trim() ? `${ERRORS.other}\nОтвет Kie: ${escapeHtml(clip(kieMsg.trim(), 200))}` : ERRORS[kind],
 
   thinking: "💭 Думаю…",
   chatMode: (title: string) => `💬 Режим чата. Модель: ${escapeHtml(title)}. Просто напишите вопрос.`,
@@ -128,7 +136,7 @@ GPT, Claude, Gemini, Nano Banana, Veo, Kling и другие топовые мо
     (githubUrl ? `\n\nХотите такого же? ${link(githubUrl, "Разверните свою копию бота")}` : ""),
 
   closed: (githubUrl: string) =>
-    "Бот сейчас закрыт для новых пользователей." +
+    "Бот закрыт и больше не работает. Сохранённые ключи и истории чатов стираются." +
     (githubUrl ? `\n\nМожно ${link(githubUrl, "развернуть свою копию бота")}.` : ""),
 
   privacy: (inactiveDays: number) => `<b>Что хранит бот</b>
@@ -156,7 +164,7 @@ GPT, Claude, Gemini, Nano Banana, Veo, Kling и другие топовые мо
 • /key — сменить ключ, /privacy — что хранится, /delete — удалить данные`,
 
   botDescription:
-    "Бесплатный бот для работы с нейросетями: картинки, видео и чат с GPT, Claude, Gemini и другими. Оплата — с вашего личного счёта Kie AI, бот комиссию не берёт.",
+    "Бесплатный бот для работы с нейросетями: картинки, видео и чат с Claude и Gemini. Оплата — с вашего личного счёта Kie AI, бот комиссию не берёт.",
   botShortDescription: "Нейросети для картинок, видео и чата — по вашему ключу Kie AI",
 
   commands: [

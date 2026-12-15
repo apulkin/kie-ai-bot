@@ -57,9 +57,9 @@ export async function runChatJob(deps: JobDeps, env: Env, job: ChatJob): Promise
   }
 
   let reply: { text: string; credits?: number };
+  const model = job.photo ? modelForPhoto(user) : currentChatModel(user);
   try {
     const kie = deps.kie(apiKey);
-    const model = job.photo ? modelForPhoto(user) : currentChatModel(user);
     const history: ChatMsg[] = await getHistory(env.DB, job.telegramId, 20);
     let content: ChatMsg["content"] = job.text;
     if (job.photo) {
@@ -71,9 +71,11 @@ export async function runChatJob(deps: JobDeps, env: Env, job: ChatJob): Promise
     }
     reply = await kie.chat(model, [...history, { role: "user", content }], CHAT_SYSTEM_PROMPT);
   } catch (e) {
-    if (!(e instanceof KieError)) console.error("chat failed:", e instanceof Error ? e.message : "unknown");
+    // в лог — только код Kie и модель: без ключа, вопроса и ссылок на файлы
+    if (e instanceof KieError) console.error(`chat failed: kie code ${e.code}, model ${model.key}`);
+    else console.error("chat failed:", e instanceof Error ? e.message : "unknown");
     const kind = classifyKieError(e);
-    await failWith(deps, job, T.errors[kind]);
+    await failWith(deps, job, T.kieError(kind, e instanceof KieError ? e.message : undefined));
     // иначе присланный новый ключ ушёл бы в чат как вопрос
     if (needsNewKey(kind)) await askNewKey(env.DB, deps.api, job.telegramId, job.chatId);
     return;

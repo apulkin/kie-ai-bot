@@ -4,7 +4,7 @@ import { deleteUserData } from "../src/db/users";
 import { deliverTask } from "../src/jobs/deliver";
 import { handleKieCallback } from "../src/routes";
 import { T } from "../src/texts";
-import { failOn, makeHarness, seedPendingTask, type Harness } from "./helpers/harness";
+import { failOn, makeHarness, muteErrors, seedPendingTask, type Harness } from "./helpers/harness";
 
 const status = (h: Harness, id: number) =>
   h.env.DB.prepare("SELECT status FROM tasks WHERE id = ?").bind(id).first<string>("status");
@@ -135,6 +135,7 @@ describe("доставка результата", () => {
   it("ошибка Kie: 408 → таймаут, иное → снова pending", async () => {
     const { KieError } = await import("../src/kie/errors");
     const h = await makeHarness({ ACCESS_MODE: "public" }); await h.onboard();
+    muteErrors();
     const a = await seedPendingTask(h, { kind: "image", kieTaskId: "k8" });
     h.kie.nextError = new KieError(500, "boom");
     expect(await deliverTask(h.jobDeps, h.env, a)).toBe("not_ready");
@@ -261,6 +262,23 @@ describe("доставка результата", () => {
     expect(await deliverTask(h.jobDeps, h.env, id)).toBe("skipped");
     expect(await status(h, id)).toBe("delivered");
     expect(sendCalls(h)).toEqual([]);
+  });
+
+  it("ошибка Kie при проверке результата → в логе код и модель", async () => {
+    const { KieError } = await import("../src/kie/errors");
+    const h = await makeHarness({ ACCESS_MODE: "public" }); await h.onboard();
+    const id = await seedPendingTask(h, { kind: "video", kieTaskId: "lg1" });
+    h.kie.nextError = new KieError(500, "boom");
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    let logged = "";
+    try {
+      expect(await deliverTask(h.jobDeps, h.env, id)).toBe("not_ready");
+    } finally {
+      logged = JSON.stringify(log.mock.calls);
+      log.mockRestore();
+    }
+    expect(logged).toContain("500");
+    expect(logged).toContain("veo31");
   });
 
   it("неизвестный токен → 200 без действий", async () => {

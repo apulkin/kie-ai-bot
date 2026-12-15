@@ -4,7 +4,7 @@ import { getHistory } from "../src/db/chat";
 import { getKieKey, getUser, updateUser } from "../src/db/users";
 import { KieError } from "../src/kie/errors";
 import { MENU, T } from "../src/texts";
-import { failOn, makeHarness, type Harness } from "./helpers/harness";
+import { failOn, makeHarness, muteErrors, type Harness } from "./helpers/harness";
 
 const chatCalls = (h: Harness) => h.kie.calls.filter((c) => c.method === "chat");
 const run = (h: Harness, i = 0) => runChatJob(h.jobDeps, h.env, h.queued[i]);
@@ -118,6 +118,7 @@ describe("чат с текстовыми моделями", () => {
 
   it("ключ не работает в чате → режим ключа; новый ключ удаляется и не уходит в очередь", async () => {
     const h = await makeHarness({ ACCESS_MODE: "public" });
+    muteErrors();
     await h.onboard();
     await h.text("привет");
     h.kie.nextError = new KieError(401, "revoked");
@@ -135,6 +136,7 @@ describe("чат с текстовыми моделями", () => {
 
   it("лимит ключа (433) в чате → тоже режим ключа", async () => {
     const h = await makeHarness({ ACCESS_MODE: "public" });
+    muteErrors();
     await h.onboard();
     await h.text("привет");
     h.kie.nextError = new KieError(433, "limit");
@@ -178,6 +180,7 @@ describe("чат с текстовыми моделями", () => {
 
   it("ошибка модели → понятный текст, без повтора", async () => {
     const h = await makeHarness({ ACCESS_MODE: "public" });
+    muteErrors();
     await h.onboard();
     await h.text("привет");
     h.kie.nextError = new KieError(402, "no credits");
@@ -257,8 +260,28 @@ describe("чат с текстовыми моделями", () => {
     expect(h.sent("deleteMessage")).toHaveLength(1);
   });
 
+  it("прочая ошибка Kie в чате → текст с ответом Kie, в логе код и модель, без вопроса", async () => {
+    const h = await makeHarness({ ACCESS_MODE: "public" });
+    await h.onboard();
+    await h.text("секретный вопрос");
+    h.kie.nextError = new KieError(500, "model is overloaded");
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    let logged = "";
+    try {
+      await run(h);
+    } finally {
+      logged = JSON.stringify(log.mock.calls);
+      log.mockRestore();
+    }
+    expect(h.sent("editMessageText").at(-1)!.payload.text).toBe(T.kieError("other", "model is overloaded"));
+    expect(logged).toContain("500");
+    expect(logged).toContain("sonnet");
+    expect(logged).not.toContain("секретный вопрос");
+  });
+
   it("очередь переполнена → обработка через waitUntil", async () => {
     const h = await makeHarness({ ACCESS_MODE: "public" }, { enqueueFails: true });
+    muteErrors();
     await h.onboard();
     await h.text("привет");
     expect(h.queued).toHaveLength(0);

@@ -1,4 +1,5 @@
 import { env as testEnv } from "cloudflare:test";
+import { onTestFinished, vi } from "vitest";
 import type { Bot } from "grammy";
 import type { Update } from "grammy/types";
 import type { BotInfo, Deps, JobDeps, MyContext } from "../../src/bot/context";
@@ -275,4 +276,11 @@ export function failOn(h: Harness, method: string, nth = 1, times = Infinity): v
     m === method && ++n >= nth && n < nth + times
       ? ({ ok: false, error_code: 400, description: "boom" } as any)
       : prev(m, payload, signal));
+}
+
+/** Ожидаемые записи console.error в этом тесте: глушит их до конца теста; спай — для проверок. */
+export function muteErrors() {
+  const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+  onTestFinished(() => spy.mockRestore());
+  return spy;
 }

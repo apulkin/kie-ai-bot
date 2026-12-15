@@ -4,6 +4,8 @@
 
 Пользователь не программист. Объясняй коротко и по-русски. Если Cloudflare не отвечает или `wrangler` сбоит, попроси включить VPN.
 
+Команды ниже написаны для bash (macOS, Linux). На Windows выполняй их в Git Bash или WSL.
+
 ## Правила
 
 - Перед `npx wrangler deploy` и перед любой командой удаления (`wrangler delete`, `d1 delete`, `queues delete`) спроси у пользователя подтверждение.
@@ -18,7 +20,7 @@
 
 Выполняй шаги по порядку в корне репозитория.
 
-1. Проверь Node: `node -v` (нужен 22 или новее). Затем `npm ci` и `npm test`. Тесты должны пройти.
+1. Проверь Node: `node -v` (нужен 22 или новее). Если Node нет или версия старше, попроси пользователя установить LTS-версию с [nodejs.org](https://nodejs.org) и заново открыть терминал. Затем `npm ci` и `npm test`. Тесты должны пройти.
 2. `npx wrangler login`. Пользователь подтверждает вход в браузере.
 3. Создай ресурсы:
    ```
@@ -33,16 +35,23 @@
    - остальные не трогай: `CLOSED` = `"false"`, `INACTIVE_DAYS` = `"90"`.
 5. `npx wrangler d1 migrations apply kie-ai-bot --remote`
 6. Секреты:
-   - `BOT_TOKEN`: пользователь вводит сам. Скажи ему выполнить `npx wrangler secret put BOT_TOKEN` в терминале и вставить токен от @BotFather. Ты токен не видишь и не просишь.
-   - `ENCRYPTION_KEY`: `openssl rand -base64 32 | npx wrangler secret put ENCRYPTION_KEY`
-   - `WEBHOOK_SECRET`: сгенерируй, сохрани в `.dev.vars` (в git не попадает) и передай в wrangler, не печатая значение:
+   - `BOT_TOKEN`: пользователь вводит сам, ты токен не видишь и не просишь. Объясни ему, как это сделать:
+     - открыть свой терминал в папке проекта и выполнить `npx wrangler secret put BOT_TOKEN`;
+     - или, если он работает в Claude Code, ввести в поле сообщения команду с префиксом `!`: `! npx wrangler secret put BOT_TOKEN`. Если запрос значения не появился, пусть сделает это в своём терминале;
+     - на запрос вставить токен от @BotFather и нажать Enter.
+   - `ENCRYPTION_KEY` (32 случайных байта, значение не печатается):
      ```
-     S=$(openssl rand -hex 32) && echo "WEBHOOK_SECRET=$S" > .dev.vars && printf %s "$S" | npx wrangler secret put WEBHOOK_SECRET
+     node -e "process.stdout.write(require('crypto').randomBytes(32).toString('base64'))" | npx wrangler secret put ENCRYPTION_KEY
      ```
-7. `npx wrangler deploy` (после подтверждения пользователя). В выводе будет адрес `https://kie-ai-bot.<поддомен>.workers.dev`.
+   - `WEBHOOK_SECRET`: храни его в `.dev.vars` (в git не попадает) и передай в wrangler, не печатая значение. Команда не затирает `.dev.vars`: если секрет там уже есть, она берёт его, иначе дописывает новый (пустые строки `WEBHOOK_SECRET=` пропускаются):
+     ```
+     grep -q '^WEBHOOK_SECRET=.' .dev.vars 2>/dev/null || echo "WEBHOOK_SECRET=$(node -e "process.stdout.write(require('crypto').randomBytes(32).toString('hex'))")" >> .dev.vars
+     sed -n 's/^WEBHOOK_SECRET=\(..*\)/\1/p' .dev.vars | tr -d '\n' | npx wrangler secret put WEBHOOK_SECRET
+     ```
+7. `npx wrangler deploy` (после подтверждения пользователя). В выводе будет адрес `https://kie-ai-bot.<поддомен>.workers.dev`. Если аккаунт Cloudflare новый, деплой может остановиться и попросить зарегистрировать поддомен `workers.dev`. Тогда попроси пользователя один раз открыть в панели Cloudflare раздел **Workers & Pages** (поддомен создастся там) и повтори деплой.
 8. Подключи вебхук Telegram, команды и описание бота одним запросом, не печатая секрет:
    ```
-   curl -X POST <адрес>/admin/setup -H "Authorization: Bearer $(sed -n 's/^WEBHOOK_SECRET=//p' .dev.vars)"
+   curl -X POST <адрес>/admin/setup -H "Authorization: Bearer $(sed -n 's/^WEBHOOK_SECRET=\(..*\)/\1/p' .dev.vars)"
    ```
    В ответе (это `getWebhookInfo`) поле `url` должно равняться `<адрес>/tg`, а поля `last_error_message` быть не должно.
 9. Личный бот (`ACCESS_MODE=allowlist`) при пустом `ALLOWED_USER_IDS`: попроси владельца написать боту. Любому, кого нет в списке, бот отвечает «Это личный бот» и показывает его Telegram ID. Впиши этот ID в `ALLOWED_USER_IDS` в `wrangler.jsonc` и снова `npx wrangler deploy` (после подтверждения).
@@ -59,9 +68,10 @@
 1. Открой документацию Kie: `https://docs.kie.ai/llms.txt` (индекс страниц). Найди страницу нужной модели и сверь идентификатор и поля `input`.
 2. В `src/catalog/models.ts` добавь одну запись в массив `MODELS` по образцу соседних.
    - Картинки и видео (`MediaModel`): `key`, `title`, `description`, `category` (`image` или `video`), `recommended`, `kieModel` (и `kieModelWithImage`, если id с фото другой), `maxImages` (0, если фото не принимает), `aspects` (первый по умолчанию; `3:4` ставь первым, если он есть), `durations` (только для видео, первый самый короткий), `typicalSeconds`, `buildInput` (собирает поле `input` запроса).
+   - Если у модели нестандартные адреса API (не `/api/v1/jobs/createTask` и `/api/v1/jobs/recordInfo`, как у Veo), укажи `createPath` и `statusPath`.
    - Текстовые модели (`ChatModel`): `category: "text"`, `api` (`chat-openai` или `chat-anthropic`), `kieModel`, `path` (начинается с `/`), `vision`.
    - `key`: только латиница и цифры, не длиннее 12 символов. Должен быть уникальным.
-3. Если у модели новый формат API, добавь новую ветку в `buildInput` или в клиент Kie (`src/kie/client.ts`). Не вставляй автоповторы.
+3. Если у модели новый формат API, добавь новую ветку в `buildInput` или в клиент Kie (`src/kie/client.ts`). Если результат приходит в другом формате (ссылки на файлы лежат не в `resultJson.resultUrls`), разбор добавь в `getTask` в `src/kie/client.ts`. Не вставляй автоповторы.
 4. Добавь тест в `test/catalog.test.ts` по образцу существующих: проверь итоговое тело запроса через `buildTaskBody`. Если меняется набор рекомендованных моделей, обнови тест «рекомендованные — как в спецификации».
 5. `npm test`, затем `npm run typecheck`.
 6. `npx wrangler deploy` (после подтверждения).
@@ -73,12 +83,17 @@
 3. Сверь `wrangler.example.jsonc` со своим `wrangler.jsonc`: если появились новые переменные или настройки, добавь их.
 4. `npx wrangler d1 migrations apply kie-ai-bot --remote`
 5. `npx wrangler deploy` (после подтверждения).
+6. Если обновление поменяло команды или описание бота (`commands`, `botDescription`, `botShortDescription` в `src/texts.ts`), повтори шаг 8 первого деплоя (`/admin/setup`).
 
 Секреты повторно задавать не нужно, они уже хранятся в Cloudflare.
 
+## Если бот ведёт себя странно
+
+Запусти `npx wrangler tail` в папке проекта и попроси пользователя повторить действие в боте. Команда показывает журнал Worker-а в реальном времени: ошибки Kie видны там с кодом и моделью. Ключи, токены и тексты запросов бот в журнал не пишет.
+
 ## Удаление
 
-Только по явной просьбе владельца и после подтверждения каждой команды:
+Только по явной просьбе владельца и после подтверждения каждой команды. Выполняй их в папке проекта (там, где лежит `wrangler.jsonc`):
 
 ```
 npx wrangler delete

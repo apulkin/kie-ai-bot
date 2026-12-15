@@ -58,6 +58,18 @@ describe("тексты", () => {
     expect(T.privateBot(42, "")).toContain("42");
     expect(T.privateBot(42, "https://github.com/x/y")).toContain("https://github.com/x/y");
   });
+  it("ответ Kie в тексте «other»: экранирован и обрезан; другие ошибки — без изменений", () => {
+    expect(T.kieError("other", "bad <x>")).toBe(`${T.errors.other}\nОтвет Kie: bad &lt;x&gt;`);
+    const long = T.kieError("other", "a".repeat(500));
+    expect(long.length).toBeLessThanOrEqual(T.errors.other.length + "\nОтвет Kie: ".length + 200);
+    expect(long.endsWith("…")).toBe(true);
+    expect(T.kieError("other")).toBe(T.errors.other);
+    expect(T.kieError("no_credits", "whatever")).toBe(T.errors.no_credits);
+  });
+  it("закрытый бот закрыт для всех; описание бота не обещает GPT-чат", () => {
+    expect(T.closed("")).not.toContain("новых");
+    expect(T.botDescription).not.toContain("GPT");
+  });
   it("прочее", () => {
     expect(LOW_BALANCE).toBe(100);
     expect(MENU.image).toBe("🖼 Картинка");

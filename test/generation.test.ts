@@ -3,7 +3,7 @@ import { byKey, type MediaModel } from "../src/catalog/models";
 import { getKieKey, getUser } from "../src/db/users";
 import { KieError } from "../src/kie/errors";
 import { MENU, T } from "../src/texts";
-import { makeHarness, syncUserReads, type Harness } from "./helpers/harness";
+import { makeHarness, muteErrors, syncUserReads, type Harness } from "./helpers/harness";
 
 const buttons = (p: any): string[] => p.reply_markup.inline_keyboard.flat().map((b: any) => b.callback_data);
 const creates = (h: Harness) => h.kie.calls.filter((c) => c.method === "createTask");
@@ -158,6 +158,7 @@ describe("генерация", () => {
 
   it("недостаточно кредитов при создании → понятный текст, задача failed, повторов нет", async () => {
     const h = await makeHarness({ ACCESS_MODE: "public" });
+    muteErrors();
     await h.onboard();
     h.kie.nextError = new KieError(402, "");
     await textToImage(h);
@@ -189,8 +190,43 @@ describe("генерация", () => {
     expect(creates(h).length).toBe(2);
   });
 
+  it("прочая ошибка Kie при создании → текст с ответом Kie (экранирован), в логе код и модель, без запроса и ключа", async () => {
+    const h = await makeHarness({ ACCESS_MODE: "public" });
+    await h.onboard();
+    h.kie.nextError = new KieError(422, "input.aspect_ratio <3:4> is invalid");
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    let logged = "";
+    try {
+      await textToImage(h);
+    } finally {
+      logged = JSON.stringify(log.mock.calls);
+      log.mockRestore();
+    }
+    const text = h.sent("editMessageText").at(-1)!.payload.text;
+    expect(text).toContain(T.errors.other);
+    expect(text).toContain("input.aspect_ratio &lt;3:4&gt; is invalid");
+    expect(logged).toContain("422");
+    expect(logged).toContain("nbpro");
+    expect(logged).not.toContain("товар на белом фоне");
+    expect(logged).not.toContain("test-kie-key-0001");
+  });
+
+  it("фото устарели (очищены) к моменту запуска → генерации нет, просьба прислать фото снова", async () => {
+    const h = await makeHarness({ ACCESS_MODE: "public" });
+    await h.onboard();
+    await h.photo();
+    await h.press("gen:k:image");
+    await h.press("gen:m:nbpro");
+    await h.text("товар");
+    await h.env.DB.prepare("DELETE FROM pending_photos").run();
+    await h.press("gen:a:3:4");
+    expect(creates(h)).toHaveLength(0);
+    expect(h.sent().at(-1)!.payload.text).toBe(T.photoAgain);
+  });
+
   it("ключ не работает при создании задачи → режим ключа; новый ключ удаляется и не уходит в чат", async () => {
     const h = await makeHarness({ ACCESS_MODE: "public" });
+    muteErrors();
     await h.onboard();
     h.kie.nextError = new KieError(401, "");
     await textToImage(h);
@@ -237,6 +273,7 @@ describe("генерация", () => {
 
   it("модель снята в Kie → текст и выбор другой модели", async () => {
     const h = await makeHarness({ ACCESS_MODE: "public" });
+    muteErrors();
     await h.onboard();
     h.kie.nextError = new KieError(410, "");
     await textToImage(h);
