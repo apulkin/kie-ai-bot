@@ -83,8 +83,9 @@ describe("kie client", () => {
     ], "sys");
     expect(r).toEqual({ text: "привет", credits: 0.5 });
     expect(calls[0].url).toBe("https://api.kie.ai/gemini-4-argon-openai/v1/chat/completions");
+    // у OpenAI-эндпоинтов Kie модель задаётся путём; поле model в теле Kie отвергает («Invalid model name», запуск 2026-12-16)
     expect(await calls[0].json()).toEqual({
-      model: "gemini-4-argon", stream: false,
+      stream: false,
       messages: [
         { role: "system", content: "sys" },
         { role: "user", content: [{ type: "text", text: "что тут?" }, { type: "image_url", image_url: { url: "https://i/1.png" } }] },

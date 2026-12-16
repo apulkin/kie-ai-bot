@@ -111,8 +111,8 @@ export function createKieClient(
         const text = ((r.content ?? []) as Json[]).map((c) => c.text ?? "").join("");
         return { text, credits: r.credits_consumed };
       }
+      // модель задана путём (model.path); поле model в теле Kie отвергает: «Invalid model name»
       const r = await postJson(`${apiBase}${model.path}`, {
-        model: model.kieModel,
         messages: [
           { role: "system", content: system },
           ...messages.map((m) => ({
