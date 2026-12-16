@@ -81,3 +81,11 @@ describe("nextStep", () => {
     expect(nextStep({ step: "choose_duration", kind: "video", modelKey: "kling", prompt: "x", aspect: "9:16", duration: 5, withPhotos: true }, vid)).toBe("start");
   });
 });
+
+describe("gemini4 на запуске", () => {
+  it("указывает на Gemini 4 Neon: Argon у Kie отвечает «Invalid model name» (проверено 2026-12-16)", () => {
+    expect(byKey("gemini4")).toMatchObject({
+      title: "Gemini 4 Neon", kieModel: "gemini-4-neon", path: "/gemini-4-neon-openai/v1/chat/completions",
+    });
+  });
+});

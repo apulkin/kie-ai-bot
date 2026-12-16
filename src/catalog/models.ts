@@ -109,9 +109,10 @@ export const MODELS: AnyModel[] = [
     api: "chat-anthropic", kieModel: "claude-opus-5-5", path: "/claude/v1/messages", vision: true,
   },
   {
-    key: "gemini4", title: "Gemini 4 Argon", category: "text", recommended: true,
-    description: "Быстрый помощник от Google, понимает фото",
-    api: "chat-openai", kieModel: "gemini-4-argon", path: "/gemini-4-argon-openai/v1/chat/completions", vision: true,
+    // key прежний: у кого был выбран Gemini, переключатся сами. Argon у Kie отвечает «Invalid model name» (2026-12-16)
+    key: "gemini4", title: "Gemini 4 Neon", category: "text", recommended: true,
+    description: "Сильная модель Google для анализа и сложных задач, понимает фото",
+    api: "chat-openai", kieModel: "gemini-4-neon", path: "/gemini-4-neon-openai/v1/chat/completions", vision: true,
   },
 ];
 
