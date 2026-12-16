@@ -344,9 +344,55 @@ describe("фото в активном сценарии", () => {
     await h.onboard();
     await h.text(MENU.image);
     await h.press("gen:m:nbpro");
+    await h.text("старое");
     await h.photo({ caption: "новое" });
     await h.press("gen:a:3:4");
     expect(creates(h)[0].args[0].input.prompt).toBe("новое");
+  });
+
+  it("фото без подписи при старом описании (choose_aspect) → просьба описать, старое описание не используется", async () => {
+    const h = await makeHarness({ ACCESS_MODE: "public" });
+    await h.onboard();
+    await h.text(MENU.image);
+    await h.press("gen:m:nbpro");
+    await h.text("старое");
+    await h.photo({ fileId: "F5" });
+    expect(h.sent().at(-1)!.payload.text).toBe(T.askPromptPhoto);
+    await h.press("gen:a:3:4");
+    expect(creates(h)).toHaveLength(0);
+    await h.text("свежее");
+    await h.press("gen:a:3:4");
+    expect(creates(h)[0].args[0].input.prompt).toBe("свежее");
+  });
+
+  it("альбом из 2 фото с подписью на первом при полном сценарии → без автозапуска, модели, потом оба фото", async () => {
+    const h = await makeHarness({ ACCESS_MODE: "public" });
+    await h.onboard();
+    await h.text(MENU.image);
+    await h.press("gen:m:nbpro");
+    await h.text("старое");
+    await h.press("gen:a:3:4");
+    await h.press("res:edit:" + (await taskId(h)));
+    await h.photo({ fileId: "A1", caption: "альбом", mediaGroupId: "g1" });
+    expect(creates(h)).toHaveLength(1);
+    expect(h.sent().at(-1)!.payload.text).toBe(T.chooseModel("image"));
+    await h.photo({ fileId: "A2", mediaGroupId: "g1" });
+    await h.press("gen:m:nbpro");
+    expect(creates(h)).toHaveLength(2);
+    expect(creates(h)[1].args[0].input.prompt).toBe("альбом");
+    expect(creates(h)[1].args[0].input.image_input).toHaveLength(2);
+  });
+
+  it("альбом с подписью на втором фото → после выбора модели описание = эта подпись", async () => {
+    const h = await makeHarness({ ACCESS_MODE: "public" });
+    await h.onboard();
+    await h.text(MENU.image);
+    await h.press("gen:m:nbpro");
+    await h.photo({ fileId: "B1", mediaGroupId: "g2" });
+    await h.photo({ fileId: "B2", caption: "вторая", mediaGroupId: "g2" });
+    await h.press("gen:m:nbpro");
+    await h.press("gen:a:3:4");
+    expect(creates(h)[0].args[0].input.prompt).toBe("вторая");
   });
 
   it("await_prompt + фото с подписью + модель без фото → показаны модели с фото, описание сохранено", async () => {

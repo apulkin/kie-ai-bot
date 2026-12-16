@@ -98,9 +98,13 @@ async function intake(ctx: MyContext, fileId: string, ext: PhotoRef["ext"]): Pro
 /** Фото в активном сценарии картинки/видео: дополняет его, а не начинает заново. */
 async function joinFlow(ctx: MyContext, flow: Flow): Promise<void> {
   const caption = ctx.msg?.caption?.trim();
-  const next: Flow = { ...flow, withPhotos: true, ...(caption ? { prompt: caption } : {}) };
+  // описание берём только из подписи этого фото: прежнее пользователь мог не видеть
+  const { prompt: _old, ...rest } = flow;
+  const next: Flow = { ...rest, withPhotos: true, ...(caption ? { prompt: caption } : {}) };
   const model = flow.modelKey ? byKey(flow.modelKey) : undefined;
-  if (!isMedia(model) || model.maxImages <= 0) {
+  // альбом: остальные фото ещё не сохранены, поэтому сами не запускаем — запуск только по кнопке модели
+  const album = !!ctx.msg?.media_group_id;
+  if (album || !isMedia(model) || model.maxImages <= 0) {
     delete next.modelKey;
     await saveFlow(ctx, { ...next, step: "choose_model" });
     await showModels(ctx, flow.kind!, true, false);
