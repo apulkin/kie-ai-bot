@@ -78,17 +78,25 @@ export function createKieClient(
     async getTask(taskId, path = "/api/v1/jobs/recordInfo") {
       const r = await call(`${apiBase}${path}?taskId=${encodeURIComponent(taskId)}`);
       const d: Json = r.data ?? {};
-      let resultUrls: string[] | undefined;
+      let rj: Json = null;
       if (typeof d.resultJson === "string" && d.resultJson) {
         try {
-          resultUrls = JSON.parse(d.resultJson).resultUrls;
+          rj = JSON.parse(d.resultJson);
         } catch {
-          resultUrls = undefined;
+          rj = null;
         }
       } else if (d.resultJson && typeof d.resultJson === "object") {
-        resultUrls = d.resultJson.resultUrls;   // некоторые модели отдают resultJson уже объектом
+        rj = d.resultJson;   // некоторые модели отдают resultJson уже объектом
       }
-      const urls: string[] = resultUrls ?? d.response?.resultUrls ?? d.info?.resultUrls ?? [];
+      // Ссылки лежат по-разному: обычно resultJson.resultUrls; у Veo 1080p/4k — resultJson.data.result_urls,
+      // а 720p-версия — в data.origin_urls. Берём первый непустой список, итоговое качество — раньше запасного.
+      const lists: unknown[] = [
+        rj?.resultUrls, rj?.result_urls, rj?.data?.resultUrls, rj?.data?.result_urls,
+        d.response?.resultUrls, d.response?.result_urls, d.info?.resultUrls, d.info?.result_urls,
+        rj?.data?.origin_urls, rj?.originUrls, rj?.origin_urls, d.response?.originUrls, d.info?.originUrls,
+      ];
+      const found = lists.find((l): l is string[] => Array.isArray(l) && l.some((u) => typeof u === "string" && u !== ""));
+      const urls: string[] = found ? found.filter((u) => typeof u === "string" && u !== "") : [];
       return { state: d.state, resultUrls: urls, creditsConsumed: d.creditsConsumed, failMsg: d.failMsg || undefined };
     },
 

@@ -52,6 +52,18 @@ describe("kie client", () => {
     const { fetchFn } = fakeFetch([{ code: 200, data: { state: "success", resultJson: { resultUrls: ["https://r/o.png"] } } }]);
     expect((await createKieClient("k", { fetchFn }).getTask("t-1")).resultUrls).toEqual(["https://r/o.png"]);
   });
+  it("getTask: Veo 1080p кладёт видео в resultJson.data.result_urls (запуск 2026-12-16)", async () => {
+    const veo = JSON.stringify({ data: { result_urls: ["https://v/1080.mp4"], origin_urls: ["https://v/720.mp4"] } });
+    const { fetchFn } = fakeFetch([
+      { code: 200, data: { state: "success", resultJson: veo } },
+      { code: 200, data: { state: "success", resultJson: { data: { result_urls: [], origin_urls: ["https://v/720.mp4"] } } } },
+      { code: 200, data: { state: "success", info: { originUrls: ["https://v/o.mp4"] } } },
+    ]);
+    const c = createKieClient("k", { fetchFn });
+    expect((await c.getTask("1")).resultUrls).toEqual(["https://v/1080.mp4"]);
+    expect((await c.getTask("2")).resultUrls).toEqual(["https://v/720.mp4"]);
+    expect((await c.getTask("3")).resultUrls).toEqual(["https://v/o.mp4"]);
+  });
   it("getTask: fallback на response.resultUrls и info.resultUrls, failMsg", async () => {
     const { fetchFn } = fakeFetch([
       { code: 200, data: { state: "success", response: { resultUrls: ["https://r/a"] } } },
