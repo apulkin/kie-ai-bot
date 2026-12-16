@@ -1,6 +1,7 @@
 // Каталог моделей. Чтобы добавить модель — допишите одну запись в MODELS.
 // Идентификаторы и поля input сверены с https://docs.kie.ai (страницы market/...).
 import type { GenParams, Kind } from "../types";
+import { HIDDEN_KEYS } from "./hidden";
 
 export interface MediaInput { prompt: string; aspect: string; duration?: number; imageUrls: string[] }
 
@@ -36,7 +37,7 @@ export const MODELS: AnyModel[] = [
     }),
   },
   {
-    key: "nb3", title: "Nano Banana 3", category: "image", recommended: false,
+    key: "nb3", title: "Nano Banana 3", category: "image", recommended: true,
     description: "Новое поколение Nano Banana, до 14 референсов",
     kieModel: "nano-banana-3", maxImages: 14, aspects: IMG_ASPECTS, typicalSeconds: 45,
     buildInput: ({ prompt, aspect, imageUrls }) => ({
@@ -120,8 +121,19 @@ export function byKey(key: string): AnyModel | undefined {
   return MODELS.find(m => m.key === key);
 }
 
+/** Скрыта ли модель из меню (см. hidden.ts). byKey скрытые находит — для уже запущенных задач. */
+export function isHidden(m: { key: string }): boolean {
+  return HIDDEN_KEYS.has(m.key);
+}
+
+/** Стартовое избранное нового пользователя: рекомендованные и не скрытые. */
+export function defaultFavorites(): string[] {
+  return MODELS.filter(m => m.recommended && !isHidden(m)).map(m => m.key);
+}
+
+/** Модели для меню: без скрытых. */
 export function modelsOf(category: Kind | "text"): AnyModel[] {
-  return MODELS.filter(m => m.category === category);
+  return MODELS.filter(m => m.category === category && !isHidden(m));
 }
 
 export function buildTaskBody(m: MediaModel, p: GenParams, imageUrls: string[]): { model: string; input: Record<string, unknown> } {

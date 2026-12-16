@@ -50,9 +50,9 @@ describe("генерация", () => {
     const m = h.sent().at(-1)!.payload;
     expect(m.text).toBe(T.chooseModel("image"));
     expect(buttons(m)).toEqual(expect.arrayContaining(["gen:m:nbpro", "gen:m:sd55", "gen:all"]));
-    expect(buttons(m)).not.toContain("gen:m:nb3");
+    expect(buttons(m)).not.toContain("gen:m:gptimg2");
     await h.press("gen:all");
-    expect(buttons(h.sent().at(-1)!.payload)).toContain("gen:m:nb3");
+    expect(buttons(h.sent().at(-1)!.payload)).toContain("gen:m:gptimg2");
   });
 
   it("подпись к фото = описание, шаг описания пропускается", async () => {

@@ -1,5 +1,5 @@
 import type { Bot } from "grammy";
-import { byKey, modelsOf, orderedAspects, type AnyModel, type MediaModel } from "../catalog/models";
+import { byKey, isHidden, modelsOf, orderedAspects, type AnyModel, type MediaModel } from "../catalog/models";
 import { nextStep } from "../catalog/flow";
 import { clearPendingPhotos, addPendingPhoto, getPendingPhotos, setPendingPhotos } from "../db/photos";
 import { getTaskRow } from "../db/tasks";
@@ -177,7 +177,7 @@ export function registerGeneration(bot: Bot<MyContext>): void {
     await ctx.answerCallbackQuery();
     const flow = ctx.user.flow;
     const model = byKey(ctx.match[1]);
-    if (flow?.step !== "choose_model" || !isMedia(model) || model.category !== flow.kind) return;
+    if (flow?.step !== "choose_model" || !isMedia(model) || isHidden(model) || model.category !== flow.kind) return;
     const next: Flow = { ...flow, modelKey: model.key };
     // формат и длительность прежней модели могут не подойти новой
     if (next.aspect && !model.aspects.includes(next.aspect)) delete next.aspect;

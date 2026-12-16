@@ -1,6 +1,6 @@
 import type { Bot } from "grammy";
 import type { ChatModel } from "../catalog/models";
-import { byKey, modelsOf } from "../catalog/models";
+import { byKey, isHidden, modelsOf } from "../catalog/models";
 import { clearHistory } from "../db/chat";
 import { clearPendingPhotos, getPendingPhotos } from "../db/photos";
 import { updateUser } from "../db/users";
@@ -64,7 +64,7 @@ export function registerChat(bot: Bot<MyContext>): void {
   bot.callbackQuery(/^chat:m:(.+)$/, async (ctx) => {
     await ctx.answerCallbackQuery();
     const model = byKey(ctx.match[1]);
-    if (model?.category !== "text") return;
+    if (model?.category !== "text" || isHidden(model)) return;
     await updateUser(ctx.env.DB, ctx.user.telegramId, { chatModel: model.key });
     await ctx.reply(T.chatModelSet(model.title), HTML);
   });

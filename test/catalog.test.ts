@@ -14,7 +14,7 @@ describe("catalog", () => {
     keys.forEach(k => expect(k).toMatch(/^[a-z0-9]{1,12}$/));
   });
   it("рекомендованные — как в спецификации", () => {
-    expect(MODELS.filter(m => m.recommended).map(m => m.key).sort()).toEqual(["gemini4", "kling", "nbpro", "sd55", "sonnet", "veo31"]);
+    expect(MODELS.filter(m => m.recommended).map(m => m.key).sort()).toEqual(["gemini4", "kling", "nb3", "nbpro", "sd55", "sonnet", "veo31"]);
   });
   it("3:4 первым там, где поддерживается", () => {
     for (const m of media) if (m.aspects.includes("3:4")) expect(m.aspects[0]).toBe("3:4");

@@ -1,5 +1,5 @@
 import type { Api, Bot } from "grammy";
-import { byKey, MODELS } from "../catalog/models";
+import { byKey, defaultFavorites, isHidden } from "../catalog/models";
 import { maskKey } from "../crypto";
 import { getKieKey, getUser, setKieKey, updateUser } from "../db/users";
 import { classifyKieError, type KieErrorKind } from "../kie/errors";
@@ -47,7 +47,7 @@ async function startFavorites(ctx: MyContext): Promise<void> {
   const id = ctx.user.telegramId;
   const user = await getUser(ctx.env.DB, id);
   const patch: Parameters<typeof updateUser>[2] = { onboarding: "favorites" };
-  if (user && user.favorites.length === 0) patch.favorites = MODELS.filter((m) => m.recommended).map((m) => m.key);
+  if (user && user.favorites.length === 0) patch.favorites = defaultFavorites();
   await updateUser(ctx.env.DB, id, patch);
   await showFavorites(ctx, "image");
 }
@@ -159,7 +159,7 @@ export function registerOnboarding(bot: Bot<MyContext>): void {
   bot.callbackQuery(/^fav:t:(.+)$/, async (ctx) => {
     await ctx.answerCallbackQuery();
     const model = byKey(ctx.match[1]);
-    if (!model) return;
+    if (!model || isHidden(model)) return;
     const user = (await getUser(ctx.env.DB, ctx.user.telegramId)) ?? ctx.user;
     const favorites = user.favorites.includes(model.key)
       ? user.favorites.filter((k) => k !== model.key)
