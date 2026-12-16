@@ -86,8 +86,32 @@ async function intake(ctx: MyContext, fileId: string, ext: PhotoRef["ext"]): Pro
     caption: ctx.msg?.caption ?? null, now: ctx.deps.now(),
   });
   if (!firstInGroup) return;
+  const flow = ctx.user.flow;
+  if (flow?.kind) {
+    await joinFlow(ctx, flow);
+    return;
+  }
   await saveFlow(ctx, { step: "choose_kind", withPhotos: true });
   await ctx.reply(T.whatToDo, { ...HTML, reply_markup: whatToDoKeyboard() });
+}
+
+/** Фото в активном сценарии картинки/видео: дополняет его, а не начинает заново. */
+async function joinFlow(ctx: MyContext, flow: Flow): Promise<void> {
+  const caption = ctx.msg?.caption?.trim();
+  const next: Flow = { ...flow, withPhotos: true, ...(caption ? { prompt: caption } : {}) };
+  const model = flow.modelKey ? byKey(flow.modelKey) : undefined;
+  if (!isMedia(model) || model.maxImages <= 0) {
+    delete next.modelKey;
+    await saveFlow(ctx, { ...next, step: "choose_model" });
+    await showModels(ctx, flow.kind!, true, false);
+    return;
+  }
+  if (next.prompt === undefined) {
+    await saveFlow(ctx, { ...next, step: "await_prompt" });
+    await ctx.reply(T.askPromptPhoto, HTML);
+    return;
+  }
+  await advance(ctx, next);
 }
 
 async function startMenuFlow(ctx: MyContext, kind: Kind): Promise<void> {
@@ -151,6 +175,9 @@ export function registerGeneration(bot: Bot<MyContext>): void {
     const model = byKey(ctx.match[1]);
     if (flow?.step !== "choose_model" || !isMedia(model) || model.category !== flow.kind) return;
     const next: Flow = { ...flow, modelKey: model.key };
+    // формат и длительность прежней модели могут не подойти новой
+    if (next.aspect && !model.aspects.includes(next.aspect)) delete next.aspect;
+    if (next.duration !== undefined && !model.durations?.includes(next.duration)) delete next.duration;
     if (flow.withPhotos) {
       const photos = await getPendingPhotos(ctx.env.DB, ctx.user.telegramId);
       if (model.maxImages > 0 && photos.length > model.maxImages) {

@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { byKey, type MediaModel } from "../src/catalog/models";
 import { getKieKey, getUser } from "../src/db/users";
 import { KieError } from "../src/kie/errors";
-import { MENU, T } from "../src/texts";
+import { KIE_GUIDE_URL, MENU, T } from "../src/texts";
 import { makeHarness, muteErrors, syncUserReads, type Harness } from "./helpers/harness";
 
 const buttons = (p: any): string[] => p.reply_markup.inline_keyboard.flat().map((b: any) => b.callback_data);
@@ -321,5 +321,84 @@ describe("генерация", () => {
     expect(creates(h).length).toBe(0);
     expect(await taskStatus(h)).toBe("failed");
     expect(h.sent("editMessageText").at(-1)!.payload.text).toBe(T.errors.other);
+  });
+});
+
+describe("фото в активном сценарии", () => {
+  it("await_prompt + фото с подписью + модель с фото → генерация с фото и подписью", async () => {
+    const h = await makeHarness({ ACCESS_MODE: "public" });
+    await h.onboard();
+    await h.text(MENU.image);
+    await h.press("gen:m:nbpro");
+    await h.photo({ fileId: "F9", caption: "убери девушку" });
+    expect(h.sent().some((c) => c.payload.text === T.whatToDo)).toBe(false);
+    await h.press("gen:a:3:4");
+    const create = creates(h)[0];
+    expect(create.args[0].input.prompt).toBe("убери девушку");
+    expect(create.args[0].input.image_input).toHaveLength(1);
+    expect(h.sent().some((c) => c.payload.text === T.whatToDo)).toBe(false);
+  });
+
+  it("подпись фото важнее прежнего описания", async () => {
+    const h = await makeHarness({ ACCESS_MODE: "public" });
+    await h.onboard();
+    await h.text(MENU.image);
+    await h.press("gen:m:nbpro");
+    await h.photo({ caption: "новое" });
+    await h.press("gen:a:3:4");
+    expect(creates(h)[0].args[0].input.prompt).toBe("новое");
+  });
+
+  it("await_prompt + фото с подписью + модель без фото → показаны модели с фото, описание сохранено", async () => {
+    const h = await makeHarness({ ACCESS_MODE: "public" });
+    await h.onboard();
+    const flux = byKey("flux2p") as MediaModel;
+    const saved = flux.maxImages;
+    flux.maxImages = 0;
+    try {
+      await h.text(MENU.image);
+      await h.press("gen:all");
+      await h.press("gen:m:flux2p");
+      await h.photo({ caption: "убери девушку" });
+      const m = h.sent().at(-1)!.payload;
+      expect(m.text).toBe(T.chooseModel("image"));
+      expect(buttons(m)).toContain("gen:m:nbpro");
+      expect(buttons(m)).not.toContain("gen:m:flux2p");
+      const flow = (await getUser(h.env.DB, 1))!.flow!;
+      expect(flow).toMatchObject({ step: "choose_model", kind: "image", withPhotos: true, prompt: "убери девушку" });
+      expect(flow.modelKey).toBeUndefined();
+    } finally {
+      flux.maxImages = saved;
+    }
+  });
+
+  it("await_prompt + фото без подписи → просьба описать, withPhotos: true", async () => {
+    const h = await makeHarness({ ACCESS_MODE: "public" });
+    await h.onboard();
+    await h.text(MENU.image);
+    await h.press("gen:m:nbpro");
+    await h.photo({ fileId: "F2" });
+    expect(h.sent().at(-1)!.payload.text).toBe(T.askPromptPhoto);
+    expect((await getUser(h.env.DB, 1))!.flow).toMatchObject({ step: "await_prompt", withPhotos: true, modelKey: "nbpro" });
+    await h.text("сделай ярче");
+    await h.press("gen:a:3:4");
+    expect(creates(h)[0].args[0].input.image_input).toHaveLength(1);
+  });
+
+  it("без активного сценария фото → «Что сделать с фото?»", async () => {
+    const h = await makeHarness({ ACCESS_MODE: "public" });
+    await h.onboard();
+    await h.photo({ caption: "x" });
+    expect(h.sent().at(-1)!.payload.text).toBe(T.whatToDo);
+  });
+});
+
+describe("тексты", () => {
+  it("инструкция по ключу: любой IP и ссылка на гайд; bad_key подсказывает про IP", () => {
+    expect(T.keyInstructions).toContain("Разрешить любой IP");
+    expect(T.keyInstructions).toContain(KIE_GUIDE_URL);
+    expect(T.errors.bad_key).toContain("Разрешить любой IP");
+    expect(T.finish).not.toContain("фото товара");
+    expect(T.finish).toContain(MENU.image);
   });
 });
