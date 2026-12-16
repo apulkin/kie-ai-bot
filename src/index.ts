@@ -4,6 +4,7 @@ import type { BotInfo, Deps, JobDeps } from "./bot/context";
 import type { Env } from "./env";
 import { runChatJob, type ChatJob } from "./jobs/chat-job";
 import { createKieClient } from "./kie/client";
+import { platformFetch } from "./platform-fetch";
 import { sweep } from "./jobs/sweeper";
 import { handleKieCallback, handleSetup, handleTelegram } from "./routes";
 
@@ -14,7 +15,7 @@ export default {
     const url = new URL(request.url);
     const makeDeps = (workerUrl: string): Deps => ({
       kie: (apiKey) => createKieClient(apiKey),
-      fetchFn: fetch,
+      fetchFn: platformFetch,
       now: () => Date.now(),
       workerUrl,
       enqueueChat: async (job) => { await env.JOBS.send(job); },   // отказ очереди обрабатывает sendToChat
@@ -41,7 +42,7 @@ export default {
     const api = new Api(env.BOT_TOKEN);
     const deps: JobDeps = {
       kie: (apiKey) => createKieClient(apiKey),
-      fetchFn: fetch,
+      fetchFn: platformFetch,
       now: () => Date.now(),
       workerUrl: "",
       enqueueChat: async () => {},
@@ -60,7 +61,7 @@ export default {
   async scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
     const deps: JobDeps = {
       kie: (apiKey) => createKieClient(apiKey),
-      fetchFn: fetch,
+      fetchFn: platformFetch,
       now: () => Date.now(),
       workerUrl: "",
       enqueueChat: async () => {},
