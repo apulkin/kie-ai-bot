@@ -15,11 +15,11 @@ async function errorOf(p: () => Promise<unknown>): Promise<string> {
 describe("fetch в deps", () => {
   it("контроль: сырой fetch как метод объекта падает с Illegal invocation", async () => {
     const deps = { fetchFn: fetch };
-    expect(await errorOf(() => deps.fetchFn("http://127.0.0.1:9/"))).toMatch(/Illegal invocation/);
+    expect(await errorOf(() => deps.fetchFn("not-a-url"))).toMatch(/Illegal invocation/);
   });
 
   it("platformFetch работает как метод объекта deps", async () => {
     const deps = { fetchFn: platformFetch };
-    expect(await errorOf(() => deps.fetchFn("http://127.0.0.1:9/"))).not.toMatch(/Illegal invocation/);
+    expect(await errorOf(() => deps.fetchFn("not-a-url"))).not.toMatch(/Illegal invocation/);
   });
 });
