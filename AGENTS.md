@@ -37,7 +37,6 @@
 6. Секреты:
    - `BOT_TOKEN`: пользователь вводит сам, ты токен не видишь и не просишь. Объясни ему, как это сделать:
      - открыть свой терминал в папке проекта и выполнить `npx wrangler secret put BOT_TOKEN`;
-     - или, если он работает в Claude Code, ввести в поле сообщения команду с префиксом `!`: `! npx wrangler secret put BOT_TOKEN`. Если запрос значения не появился, пусть сделает это в своём терминале;
      - на запрос вставить токен от @BotFather и нажать Enter.
    - `ENCRYPTION_KEY` (32 случайных байта, значение не печатается):
      ```
@@ -45,7 +44,7 @@
      ```
    - `WEBHOOK_SECRET`: храни его в `.dev.vars` (в git не попадает) и передай в wrangler, не печатая значение. Команда не затирает `.dev.vars`: если секрет там уже есть, она берёт его, иначе дописывает новый (пустые строки `WEBHOOK_SECRET=` пропускаются):
      ```
-     grep -q '^WEBHOOK_SECRET=.' .dev.vars 2>/dev/null || echo "WEBHOOK_SECRET=$(node -e "process.stdout.write(require('crypto').randomBytes(32).toString('hex'))")" >> .dev.vars
+     grep -q '^WEBHOOK_SECRET=.' .dev.vars 2>/dev/null || { [ -s .dev.vars ] && [ -n "$(tail -c1 .dev.vars)" ] && echo >> .dev.vars; echo "WEBHOOK_SECRET=$(node -e "process.stdout.write(require('crypto').randomBytes(32).toString('hex'))")" >> .dev.vars; }
      sed -n 's/^WEBHOOK_SECRET=\(..*\)/\1/p' .dev.vars | tr -d '\n' | npx wrangler secret put WEBHOOK_SECRET
      ```
 7. `npx wrangler deploy` (после подтверждения пользователя). В выводе будет адрес `https://kie-ai-bot.<поддомен>.workers.dev`. Если аккаунт Cloudflare новый, деплой может остановиться и попросить зарегистрировать поддомен `workers.dev`. Тогда попроси пользователя один раз открыть в панели Cloudflare раздел **Workers & Pages** (поддомен создастся там) и повтори деплой.
@@ -78,7 +77,7 @@
 
 ## Как подтянуть обновления из исходного репозитория
 
-1. Если копия сделана через git: `git pull`. Если скачан ZIP: скачай новый ZIP и перенеси в него свой `wrangler.jsonc` и `.dev.vars`.
+1. Исходный репозиторий: https://github.com/apulkin/kie-ai-bot. Если копия сделана через git: один раз выполни `git remote add upstream https://github.com/apulkin/kie-ai-bot`, затем `git pull upstream main` (ветку проверь на странице репозитория). Если скачан ZIP: скачай новый ZIP этого репозитория и перенеси в него свой `wrangler.jsonc` и `.dev.vars`.
 2. `npm ci` и `npm test`.
 3. Сверь `wrangler.example.jsonc` со своим `wrangler.jsonc`: если появились новые переменные или настройки, добавь их.
 4. `npx wrangler d1 migrations apply kie-ai-bot --remote`
